@@ -43,6 +43,8 @@ bool unlocked[3] = { false, false, false };
 bool relayState[3] = { false, false, false };
 String slotMode[3] = { "OFF", "OFF", "OFF" };
 float currentTemp[3] = { 25.0, 25.0, 25.0 };
+float lastRawSensorTemp[3] = { -999.0, -999.0, -999.0 };
+unsigned long lastManualTempMs[3] = { 0, 0, 0 };
 int lastRawSwitch[3] = { LOW, LOW, LOW };
 
 WiFiClient wifiClient;
@@ -110,6 +112,10 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   for (int i = 0; i < 3; i++) {
     if (SLOTS[i].slot != targetSlot) continue;
 
+    if (doc.containsKey("current_temp") && (millis() - lastManualTempMs[i] >= 3000)) {
+      currentTemp[i] = doc["current_temp"].as<float>();
+      lastPublishedTemp[i] = currentTemp[i];
+    }
     if (doc.containsKey("target_temp")) {
       SLOTS[i].targetTemp = doc["target_temp"].as<float>();
     }
@@ -240,14 +246,27 @@ void loop() {
 
     for (int i = 0; i < 3; i++) {
       float t = sensors[i]->getTempCByIndex(0);
+      bool manualSensorChanged = false;
       if (t > -55.0 && t < 125.0) {
-        currentTemp[i] = t;
+        if (lastRawSensorTemp[i] < -100.0) {
+          lastRawSensorTemp[i] = t;
+          currentTemp[i] = t;
+        } else if (fabs(t - lastRawSensorTemp[i]) >= 0.25) {
+          lastRawSensorTemp[i] = t;
+          currentTemp[i] = t;
+          lastManualTempMs[i] = now;
+          manualSensorChanged = true;
+        }
       }
       if (SLOTS[i].relayPin >= 0) {
         bool shouldCool = (slotMode[i] == "COOL") && (currentTemp[i] > SLOTS[i].targetTemp - 0.3);
         setRelay(i, shouldCool);
       }
-      if (periodicDue || fabs(currentTemp[i] - lastPublishedTemp[i]) >= 0.2) {
+      if (manualSensorChanged) {
+        lastPublishedTemp[i] = currentTemp[i];
+        publishSlotState(i, "SENSOR_TEMP");
+        mqtt.loop();
+      } else if (periodicDue || fabs(currentTemp[i] - lastPublishedTemp[i]) >= 0.2) {
         lastPublishedTemp[i] = currentTemp[i];
         publishSlotState(i, "TELEMETRY");
         mqtt.loop();
