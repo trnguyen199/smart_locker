@@ -43,7 +43,7 @@ function executeSql(string $sql, array $values = []): int
 
 function seedCompanyLockers(int $companyId): void
 {
-    for ($slot = 1; $slot <= 9; $slot++) {
+    for ($slot = 1; $slot <= 12; $slot++) {
         $cool = $slot % 2 === 1;
         executeSql('INSERT INTO lockers (company_id, slot, type, current_temp, target_temp) VALUES (?, ?, ?, ?, ?)',
             [$companyId, $slot, $cool ? 'COOL' : 'NORMAL', $cool ? 8 : 25, $cool ? 8 : 25]);

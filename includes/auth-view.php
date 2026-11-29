@@ -44,7 +44,7 @@ pageStart($title, '', $update ? 'app' : 'auth');
         <h1>Chăm sóc kiện hàng.<br>Kết nối mọi người.</h1>
         <p>Đăng nhập bằng tài khoản người dùng để gửi nhận hàng, hoặc đăng ký không gian riêng cho công ty của bạn.</p>
         <?php foreach ([
-            ['locker', '9 ngăn tủ trong một giao diện', 'Bố trí vuông 3 × 3 trên máy tính và điện thoại.'],
+            ['locker', '12 ngăn tủ trong một giao diện', 'Bố trí 4 hàng × 3 cột trên máy tính và điện thoại.'],
             ['building', 'Phân tách người dùng & doanh nghiệp', 'Người dùng vào không gian cá nhân; công ty có khu vực quản trị riêng.'],
             ['shield', 'Một tài khoản cho trải nghiệm của bạn', 'Đăng nhập bảo mật và quản lý phiên làm việc thống nhất.'],
         ] as [$glyph, $label, $description]): ?>

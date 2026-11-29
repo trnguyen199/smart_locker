@@ -232,8 +232,8 @@ function requireAuthUser(bool $requireCompany = false, array $allowedRoles = [])
             'demo-token-admin' => [
                 'id' => 'demo-admin-uuid',
                 'email' => 'admin@smartlocker.demo',
-                'full_name' => 'Quản trị Demo',
-                'company_name' => 'Smart Locker Demo Co.',
+                'full_name' => 'Quản trị viên',
+                'company_name' => 'Smart Locker Business',
                 'account_type' => 'company',
                 'role' => 'ADMIN',
                 'is_company' => true,
@@ -242,8 +242,8 @@ function requireAuthUser(bool $requireCompany = false, array $allowedRoles = [])
             'demo-token-shipper' => [
                 'id' => 'demo-shipper-uuid',
                 'email' => 'shipper@smartlocker.demo',
-                'full_name' => 'Shipper Demo',
-                'company_name' => 'Smart Locker Demo Co.',
+                'full_name' => 'Nhân viên giao hàng',
+                'company_name' => 'Smart Locker Business',
                 'account_type' => 'user',
                 'role' => 'SHIPPER',
                 'is_company' => false,
@@ -252,8 +252,8 @@ function requireAuthUser(bool $requireCompany = false, array $allowedRoles = [])
             'demo-token-user' => [
                 'id' => 'demo-user-uuid',
                 'email' => 'nhanvien@smartlocker.demo',
-                'full_name' => 'Nhân viên Demo',
-                'company_name' => 'Smart Locker Demo Co.',
+                'full_name' => 'Nhân viên',
+                'company_name' => 'Smart Locker Business',
                 'account_type' => 'user',
                 'role' => 'RECEIVER',
                 'is_company' => false,
@@ -298,13 +298,20 @@ function requireAuthUser(bool $requireCompany = false, array $allowedRoles = [])
         $isMember = true;
         $mAdminRes = supabaseRequest(
             'GET',
-            '/rest/v1/company_members?member_email=ilike.' . rawurlencode($email) . '&select=id,company_name&limit=1'
+            '/rest/v1/company_members?member_email=ilike.' . rawurlencode($email) . '&select=id,company_name,status,role&limit=1'
         );
         if ($mAdminRes['ok'] && is_array($mAdminRes['data']) && !empty($mAdminRes['data'])) {
-            $companyName = trim((string) ($mAdminRes['data'][0]['company_name'] ?? ''));
+            $adminRow = $mAdminRes['data'][0];
+            $companyName = trim((string) ($adminRow['company_name'] ?? ''));
+            if (!empty($adminRow['id']) && (strtoupper((string) ($adminRow['status'] ?? '')) === 'INVITED' || strtoupper((string) ($adminRow['role'] ?? '')) !== 'ADMIN')) {
+                supabaseRequest('PATCH', '/rest/v1/company_members?id=eq.' . (int) $adminRow['id'], [
+                    'status' => 'ACTIVE',
+                    'role' => 'ADMIN',
+                ], ['Prefer: return=minimal']);
+            }
         }
         if ($companyName === '') {
-            $companyName = $metaCompany !== '' ? $metaCompany : 'Smart Locker Demo Co.';
+            $companyName = $metaCompany !== '' ? $metaCompany : 'Smart Locker Business';
             supabaseRequest('POST', '/rest/v1/company_members', [
                 'company_name' => $companyName,
                 'member_email' => $email,

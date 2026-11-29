@@ -82,6 +82,7 @@
             { id: 1, title: 'ESP32 Node 1', slots: [1, 2, 3], path: 'node_1' },
             { id: 2, title: 'ESP32 Node 2', slots: [4, 5, 6], path: 'node_2' },
             { id: 3, title: 'ESP32 Node 3', slots: [7, 8, 9], path: 'node_3' },
+            { id: 4, title: 'Khối mở rộng 4', slots: [10, 11, 12], path: 'node_4' },
         ];
 
         const cardsWrap = document.getElementById('admin-node-cards');
@@ -163,7 +164,7 @@
 
     // Dựng panel Giám sát mạch (3 Node + bảng 9 ngăn) + Biểu đồ nhiệt độ Live + AI Alerts trên admin.php
     function mountAdminEnhancements() {
-        const companyRoot = document.querySelector('[data-company-only]');
+        const companyRoot = document.querySelector('#main-content [data-company-only]');
         if (!companyRoot || document.getElementById('thermal-live-chart')) return;
 
         // 0. Chèn panel Giám sát 3 Mạch phần cứng & Bảng tình trạng 9 tủ ngay sau .stats-grid
@@ -177,7 +178,7 @@
                 <div class="panel-head" style="flex-wrap:wrap;gap:10px">
                     <div>
                         <h2>Giám sát tình trạng Mạch &amp; Cảm biến tủ (ESP32 / Wokwi)</h2>
-                        <p>Theo dõi trực tiếp xem 3 mạch Node (ngăn 01–09) có đang hoạt động hay không, nhiệt độ, trạng thái cửa &amp; Relay.</p>
+                        <p>Theo dõi trực tiếp xem các mạch Node (12 ngăn) có đang hoạt động hay không, nhiệt độ, trạng thái cửa &amp; Relay.</p>
                     </div>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
                         <span id="circuit-sim-badge" class="status-badge status-active"><i></i>Simulator (:3001): Đang kiểm tra...</span>
@@ -230,7 +231,7 @@
         const columns = companyRoot.querySelector('.dashboard-columns');
         if (columns) {
             let opts = '';
-            for (let i = 1; i <= 9; i++) {
+            for (let i = 1; i <= 12; i++) {
                 opts += `<option value="${i}">Tủ ${String(i).padStart(2, '0')}</option>`;
             }
             const chartPanel = document.createElement('section');
@@ -293,6 +294,7 @@
 
             const actions = body?.querySelector('.hero-actions');
             const btns = actions ? actions.querySelectorAll('button') : [];
+            if (actions) actions.style.cssText = 'margin-bottom:0;gap:8px;flex-wrap:wrap';
             if (btns[0]) {
                 btns[0].disabled = false;
                 btns[0].className = 'button button-dark button-sm';
@@ -300,7 +302,17 @@
             }
             if (btns[1]) {
                 btns[1].disabled = false;
+                btns[1].className = 'button button-light button-sm';
                 btns[1].dataset.resetLocker = String(id);
+            }
+            if (actions && !actions.querySelector('[data-shutoff-locker]')) {
+                const shutBtn = document.createElement('button');
+                shutBtn.type = 'button';
+                shutBtn.className = 'button button-danger button-sm';
+                shutBtn.dataset.shutoffLocker = String(id);
+                shutBtn.dataset.shutoffAction = 'shutoff';
+                shutBtn.textContent = 'Ngắt tủ sự cố';
+                actions.appendChild(shutBtn);
             }
         });
     }
@@ -460,6 +472,13 @@
             if (otpEl) otpEl.textContent = 'Được ẩn theo chính sách bảo mật';
             const tempInput = dlg.querySelector('[data-temp-input]');
             if (tempInput && document.activeElement !== tempInput) tempInput.value = l.target_temp;
+            const shutBtn = dlg.querySelector('[data-shutoff-locker]');
+            if (shutBtn) {
+                const isFault = l.status === 'ERROR';
+                shutBtn.dataset.shutoffAction = isFault ? 'restore' : 'shutoff';
+                shutBtn.className = isFault ? 'button button-dark button-sm' : 'button button-danger button-sm';
+                shutBtn.textContent = isFault ? 'Mở lại tủ (Khôi phục)' : 'Ngắt tủ sự cố';
+            }
         });
 
         apiRef.renderBookingsTableRows(document.querySelector('table tbody'), (res.bookings || []).slice(0, 10));
@@ -467,7 +486,7 @@
         const alertList = document.getElementById('admin-ai-alerts');
         if (alertList) {
             if (!res.alerts.length) {
-                alertList.innerHTML = '<p class="helper-copy">Tất cả 9 ngăn tủ vận hành ổn định, chưa có bất thường.</p>';
+                alertList.innerHTML = '<p class="helper-copy">Tất cả 12 ngăn tủ vận hành ổn định, chưa có bất thường.</p>';
             } else {
                 alertList.innerHTML = res.alerts.slice(0, 5).map(a =>
                     `<div style="padding:10px 12px;border-radius:10px;background:#fff3f4;border:1px solid #f5c2c7;margin-bottom:8px;font-size:12px">
@@ -479,7 +498,7 @@
     }
 
     async function fetchSimStatus() {
-        const simUrl = document.querySelector('[data-company-only]')?.dataset.simUrl || 'http://127.0.0.1:3001';
+        const simUrl = document.querySelector('#main-content [data-company-only]')?.dataset.simUrl || 'http://127.0.0.1:3001';
         try {
             const res = await fetch(`${simUrl}/api/status`, {
                 headers: { Accept: 'application/json' },
@@ -505,15 +524,38 @@
         }
     }
 
-    document.addEventListener('DOMContentLoaded', async () => {
-        if (!window.SmartLockerAPI) return;
+    let adminPollTimer = null;
+    let adminHwUnsub = null;
+    let adminMountSeq = 0;
+
+    function unmountAdminPage() {
+        adminMountSeq++;
+        if (adminPollTimer) {
+            clearInterval(adminPollTimer);
+            adminPollTimer = null;
+        }
+        if (typeof adminHwUnsub === 'function') {
+            adminHwUnsub();
+            adminHwUnsub = null;
+        }
+        if (thermalChart) {
+            thermalChart.destroy();
+            thermalChart = null;
+        }
+        lastLockersPayload = null;
+    }
+
+    async function mountAdminPage() {
+        if (!window.SmartLockerAPI || document.body.dataset.activePage !== 'admin') return;
+        unmountAdminPage();
+        const mySeq = adminMountSeq;
         mountAdminEnhancements();
         const cached = window.SmartLockerAPI.getCachedLockers?.();
         if (cached) applyAdminBoard(cached);
 
         if (window.SmartLockerAuth?.ready) {
             const user = await window.SmartLockerAuth.ready;
-            if (!user) return;
+            if (!user || mySeq !== adminMountSeq) return;
         }
 
         const authPromise = window.SmartLockerAPI.syncAuth();
@@ -524,12 +566,14 @@
 
         try {
             const [authState] = await Promise.all([authPromise, chartPromise, lockersPromise]);
+            if (mySeq !== adminMountSeq) return;
             if (authState.user?.role !== 'ADMIN') {
                 window.showToast?.('Bạn không có quyền truy cập khu vực quản trị.', true);
                 location.replace('dashboard.php');
                 return;
             }
         } catch (err) {
+            if (mySeq !== adminMountSeq) return;
             document.body.classList.remove('data-loading');
             window.showToast?.(err.message || 'Không xác minh được quyền quản trị.', true);
             return;
@@ -551,15 +595,109 @@
             });
         });
 
+        function showInPageConfirm({ title, message, confirmLabel = 'Xác nhận', danger = true }) {
+            return new Promise(resolve => {
+                let dlg = document.getElementById('admin-confirm-dialog');
+                if (!dlg) {
+                    dlg = document.createElement('dialog');
+                    dlg.id = 'admin-confirm-dialog';
+                    dlg.className = 'dialog';
+                    dlg.setAttribute('aria-labelledby', 'admin-confirm-title');
+                    dlg.innerHTML = `
+                        <div class="dialog-head">
+                            <h2 id="admin-confirm-title">Xác nhận thao tác</h2>
+                            <button class="icon-button" type="button" data-confirm-cancel aria-label="Đóng">×</button>
+                        </div>
+                        <div class="dialog-body">
+                            <p id="admin-confirm-msg" style="margin:0 0 18px;font-size:14px;line-height:1.5;color:#1e352d"></p>
+                            <div class="hero-actions" style="margin-bottom:0;gap:10px;justify-content:flex-end">
+                                <button type="button" class="button button-light button-sm" data-confirm-cancel>Hủy bỏ</button>
+                                <button type="button" class="button button-danger button-sm" data-confirm-ok>Xác nhận</button>
+                            </div>
+                        </div>
+                    `;
+                    document.body.appendChild(dlg);
+                }
+
+                const titleEl = dlg.querySelector('#admin-confirm-title');
+                const msgEl = dlg.querySelector('#admin-confirm-msg');
+                const okBtn = dlg.querySelector('[data-confirm-ok]');
+                if (titleEl) titleEl.textContent = title || 'Xác nhận thao tác';
+                if (msgEl) msgEl.textContent = message || '';
+                if (okBtn) {
+                    okBtn.textContent = confirmLabel;
+                    okBtn.className = `button ${danger ? 'button-danger' : 'button-dark'} button-sm`;
+                }
+
+                let settled = false;
+                const finish = (result) => {
+                    if (settled) return;
+                    settled = true;
+                    cleanup();
+                    if (dlg.open) dlg.close();
+                    resolve(result);
+                };
+                const onOk = () => finish(true);
+                const onCancel = () => finish(false);
+                const onClose = () => finish(false);
+                const cancelBtns = [...dlg.querySelectorAll('[data-confirm-cancel]')];
+
+                function cleanup() {
+                    okBtn?.removeEventListener('click', onOk);
+                    cancelBtns.forEach(b => b.removeEventListener('click', onCancel));
+                    dlg.removeEventListener('close', onClose);
+                }
+
+                okBtn?.addEventListener('click', onOk);
+                cancelBtns.forEach(b => b.addEventListener('click', onCancel));
+                dlg.addEventListener('close', onClose);
+                dlg.showModal();
+            });
+        }
+
         document.querySelectorAll('[data-reset-locker]').forEach(btn => {
             btn.addEventListener('click', async () => {
                 const id = Number(btn.dataset.resetLocker);
-                if (!confirm(`Xác nhận đặt lại Tủ ${String(id).padStart(2, '0')} về trạng thái Trống và hủy đơn cũ?`)) return;
+                const ok = await showInPageConfirm({
+                    title: `Đặt lại Tủ ${String(id).padStart(2, '0')}`,
+                    message: `Xác nhận đặt lại Tủ ${String(id).padStart(2, '0')} về trạng thái Trống và hủy đơn cũ?`,
+                    confirmLabel: 'Xác nhận đặt lại',
+                    danger: true,
+                });
+                if (!ok) return;
                 btn.disabled = true;
                 try {
                     const res = await window.SmartLockerAPI.resetLocker(id);
                     window.showToast?.(res.message);
                     btn.closest('dialog')?.close();
+                    refreshAdminBoard();
+                } catch (err) {
+                    window.showToast?.(err.message, true);
+                } finally {
+                    btn.disabled = false;
+                }
+            });
+        });
+
+        document.querySelectorAll('[data-shutoff-locker]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const id = Number(btn.dataset.shutoffLocker);
+                const action = btn.dataset.shutoffAction === 'restore' ? 'restore' : 'shutoff';
+                const ok = await showInPageConfirm({
+                    title: action === 'shutoff'
+                        ? `Ngắt Tủ ${String(id).padStart(2, '0')} sự cố`
+                        : `Khôi phục Tủ ${String(id).padStart(2, '0')}`,
+                    message: action === 'shutoff'
+                        ? `Xác nhận ngắt Tủ ${String(id).padStart(2, '0')} để xử lý sự cố (tắt relay nhiệt và khóa đặt đơn mới)?`
+                        : `Xác nhận khôi phục Tủ ${String(id).padStart(2, '0')} trở lại hoạt động?`,
+                    confirmLabel: action === 'shutoff' ? 'Ngắt tủ ngay' : 'Mở lại tủ',
+                    danger: action === 'shutoff',
+                });
+                if (!ok) return;
+                btn.disabled = true;
+                try {
+                    const res = await window.SmartLockerAPI.shutoffLocker(id, action);
+                    window.showToast?.(res.message);
                     refreshAdminBoard();
                 } catch (err) {
                     window.showToast?.(err.message, true);
@@ -596,8 +734,8 @@
 
         loadThermalChart(1);
         let pollingAdmin = false;
-        setInterval(async () => {
-            if (pollingAdmin || document.hidden) return;
+        adminPollTimer = setInterval(async () => {
+            if (pollingAdmin || document.hidden || mySeq !== adminMountSeq) return;
             pollingAdmin = true;
             try {
                 await refreshAdminBoard();
@@ -605,9 +743,18 @@
                 pollingAdmin = false;
             }
         }, 1000);
-        window.SmartLockerAPI.onHardwareUpdate((hwData) => {
+        adminHwUnsub = window.SmartLockerAPI.onHardwareUpdate((hwData) => {
+            if (mySeq !== adminMountSeq) return;
             pushLivePointToChart(hwData);
             refreshAdminBoard();
         });
-    });
+    }
+
+    window.SmartLockerAdmin = { mount: mountAdminPage, unmount: unmountAdminPage };
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', mountAdminPage);
+    } else {
+        mountAdminPage();
+    }
 })();

@@ -29,6 +29,9 @@ function demoSeedDatabase(): array
         ['id' => 7, 'slot' => 7, 'code' => 'TỦ 07', 'type' => 'THERMAL', 'status' => 'AVAILABLE', 'current_temp' => 25.0, 'target_temp' => 25.0, 'humidity' => 55.0, 'pwm_power' => 0, 'door_locked' => true, 'has_item' => false, 'online' => true, 'active_category' => null, 'active_shipper_otp' => null, 'active_receiver_otp' => null, 'wrong_attempts' => 0, 'lockout_until' => null, 'pending_cmd' => null, 'last_ping_at' => $now, 'updated_at' => $now],
         ['id' => 8, 'slot' => 8, 'code' => 'TỦ 08', 'type' => 'THERMAL', 'status' => 'AVAILABLE', 'current_temp' => 25.0, 'target_temp' => 25.0, 'humidity' => 55.0, 'pwm_power' => 0, 'door_locked' => true, 'has_item' => false, 'online' => true, 'active_category' => null, 'active_shipper_otp' => null, 'active_receiver_otp' => null, 'wrong_attempts' => 0, 'lockout_until' => null, 'pending_cmd' => null, 'last_ping_at' => $now, 'updated_at' => $now],
         ['id' => 9, 'slot' => 9, 'code' => 'TỦ 09', 'type' => 'THERMAL', 'status' => 'AVAILABLE', 'current_temp' => 25.0, 'target_temp' => 25.0, 'humidity' => 55.0, 'pwm_power' => 0, 'door_locked' => true, 'has_item' => false, 'online' => true, 'active_category' => null, 'active_shipper_otp' => null, 'active_receiver_otp' => null, 'wrong_attempts' => 0, 'lockout_until' => null, 'pending_cmd' => null, 'last_ping_at' => $now, 'updated_at' => $now],
+        ['id' => 10, 'slot' => 10, 'code' => 'TỦ 10', 'type' => 'THERMAL', 'status' => 'AVAILABLE', 'current_temp' => 25.0, 'target_temp' => 25.0, 'humidity' => 55.0, 'pwm_power' => 0, 'door_locked' => true, 'has_item' => false, 'online' => true, 'active_category' => null, 'active_shipper_otp' => null, 'active_receiver_otp' => null, 'wrong_attempts' => 0, 'lockout_until' => null, 'pending_cmd' => null, 'last_ping_at' => $now, 'updated_at' => $now],
+        ['id' => 11, 'slot' => 11, 'code' => 'TỦ 11', 'type' => 'THERMAL', 'status' => 'AVAILABLE', 'current_temp' => 25.0, 'target_temp' => 25.0, 'humidity' => 55.0, 'pwm_power' => 0, 'door_locked' => true, 'has_item' => false, 'online' => true, 'active_category' => null, 'active_shipper_otp' => null, 'active_receiver_otp' => null, 'wrong_attempts' => 0, 'lockout_until' => null, 'pending_cmd' => null, 'last_ping_at' => $now, 'updated_at' => $now],
+        ['id' => 12, 'slot' => 12, 'code' => 'TỦ 12', 'type' => 'THERMAL', 'status' => 'AVAILABLE', 'current_temp' => 25.0, 'target_temp' => 25.0, 'humidity' => 55.0, 'pwm_power' => 0, 'door_locked' => true, 'has_item' => false, 'online' => true, 'active_category' => null, 'active_shipper_otp' => null, 'active_receiver_otp' => null, 'wrong_attempts' => 0, 'lockout_until' => null, 'pending_cmd' => null, 'last_ping_at' => $now, 'updated_at' => $now],
     ];
 
     $bookings = [
@@ -40,7 +43,7 @@ function demoSeedDatabase(): array
             'target_temp' => 25.0,
             'sender_id' => 'demo-admin-uuid',
             'sender_email' => 'admin@smartlocker.demo',
-            'sender_name' => 'Quản trị Demo',
+            'sender_name' => 'Quản trị viên',
             'recipient_email' => 'nhanvien@smartlocker.demo',
             'shipper_otp' => '184920',
             'receiver_otp' => '654321',
@@ -59,7 +62,7 @@ function demoSeedDatabase(): array
             'target_temp' => 25.0,
             'sender_id' => 'demo-admin-uuid',
             'sender_email' => 'admin@smartlocker.demo',
-            'sender_name' => 'Quản trị Demo',
+            'sender_name' => 'Quản trị viên',
             'recipient_email' => 'khachhang@smartlocker.demo',
             'shipper_otp' => '312345',
             'receiver_otp' => '246810',
@@ -72,13 +75,46 @@ function demoSeedDatabase(): array
         ],
     ];
 
+    $companyMembers = [
+        [
+            'id' => 1,
+            'company_name' => 'Smart Locker Business',
+            'member_email' => 'admin@smartlocker.demo',
+            'role' => 'ADMIN',
+            'status' => 'ACTIVE',
+            'invited_by' => 'system@smartlocker.local',
+            'created_at' => $now,
+        ],
+    ];
+    $nextMemberId = 2;
+    if (function_exists('slEnv')) {
+        $extraAdmins = array_values(array_filter(array_map(
+            static fn(string $v): string => strtolower(trim($v)),
+            explode(',', slEnv('ADMIN_EMAILS', ''))
+        )));
+        foreach ($extraAdmins as $adminEmail) {
+            if ($adminEmail === '' || $adminEmail === 'admin@smartlocker.demo') {
+                continue;
+            }
+            $companyMembers[] = [
+                'id' => $nextMemberId++,
+                'company_name' => 'Smart Locker Business',
+                'member_email' => $adminEmail,
+                'role' => 'ADMIN',
+                'status' => 'ACTIVE',
+                'invited_by' => 'system@smartlocker.local',
+                'created_at' => $now,
+            ];
+        }
+    }
+
     return [
         'sequences' => [
             'bookings' => 3,
             'telemetry_logs' => 1,
             'alerts' => 1,
             'audit_logs' => 1,
-            'company_members' => 2,
+            'company_members' => $nextMemberId,
             'support_tickets' => 1,
         ],
         'profiles' => [],
@@ -87,17 +123,7 @@ function demoSeedDatabase(): array
         'telemetry_logs' => [],
         'alerts' => [],
         'audit_logs' => [],
-        'company_members' => [
-            [
-                'id' => 1,
-                'company_name' => 'Smart Locker Demo Co.',
-                'member_email' => 'admin@smartlocker.demo',
-                'role' => 'ADMIN',
-                'status' => 'ACTIVE',
-                'invited_by' => 'system@smartlocker.local',
-                'created_at' => $now,
-            ],
-        ],
+        'company_members' => $companyMembers,
         'support_tickets' => [],
     ];
 }
@@ -218,17 +244,33 @@ function demoSupabaseRequest(string $method, string $endpoint, ?array $body = nu
         return ['status' => 500, 'ok' => false, 'data' => ['message' => 'Không mở được storage/demo_db.json']];
     }
     flock($fp, LOCK_EX);
+    rewind($fp);
     $raw = stream_get_contents($fp);
     $db = ($raw !== false && trim($raw) !== '') ? json_decode($raw, true) : null;
     if (!is_array($db) || empty($db['lockers'])) {
         $db = demoSeedDatabase();
+    }
+    $dirty = false;
+    $existingSlots = array_map(static fn($l) => (int) ($l['slot'] ?? $l['id'] ?? 0), $db['lockers']);
+    $nowEnsure = gmdate('c');
+    for ($s = 1; $s <= 12; $s++) {
+        if (!in_array($s, $existingSlots, true)) {
+            $db['lockers'][] = [
+                'id' => $s, 'slot' => $s, 'code' => sprintf('TỦ %02d', $s), 'type' => 'THERMAL',
+                'status' => 'AVAILABLE', 'current_temp' => 25.0, 'target_temp' => 25.0, 'humidity' => 55.0,
+                'pwm_power' => 0, 'door_locked' => true, 'has_item' => false, 'online' => true,
+                'active_category' => null, 'active_shipper_otp' => null, 'active_receiver_otp' => null,
+                'wrong_attempts' => 0, 'lockout_until' => null, 'pending_cmd' => null,
+                'last_ping_at' => $nowEnsure, 'updated_at' => $nowEnsure,
+            ];
+            $dirty = true;
+        }
     }
     if (!isset($db[$table]) || !is_array($db[$table])) {
         $db[$table] = [];
     }
 
     $rows = &$db[$table];
-    $dirty = false;
     $resultData = [];
     $status = 200;
 
@@ -290,6 +332,9 @@ function demoSupabaseRequest(string $method, string $endpoint, ?array $body = nu
                 }
             }
             $rows[] = $payload;
+            if ($table === 'telemetry_logs' && count($rows) > 250) {
+                $rows = array_slice($rows, -250);
+            }
             $inserted = $payload;
         }
         $dirty = true;

@@ -7,8 +7,8 @@
             id: 'demo-admin-uuid',
             email: 'admin@smartlocker.demo',
             user_metadata: {
-                full_name: 'Quản trị Demo',
-                company_name: 'Smart Locker Demo Co.',
+                full_name: 'Quản trị viên',
+                company_name: 'Smart Locker Business',
                 account_type: 'company',
             },
         },
@@ -16,8 +16,8 @@
             id: 'demo-shipper-uuid',
             email: 'shipper@smartlocker.demo',
             user_metadata: {
-                full_name: 'Shipper Demo',
-                company_name: 'Smart Locker Demo Co.',
+                full_name: 'Nhân viên giao hàng',
+                company_name: 'Smart Locker Business',
                 account_type: 'user',
             },
         },
@@ -25,8 +25,8 @@
             id: 'demo-user-uuid',
             email: 'nhanvien@smartlocker.demo',
             user_metadata: {
-                full_name: 'Nhân viên Demo',
-                company_name: 'Smart Locker Demo Co.',
+                full_name: 'Nhân viên',
+                company_name: 'Smart Locker Business',
                 account_type: 'user',
             },
         },
@@ -74,27 +74,31 @@
     // Nếu đang có demo token trong localStorage, bọc nhẹ Supabase client để auth.js nhận diện phiên
     const activeToken = window.SmartLockerDemoAuth.getToken();
     if (activeToken && DEMO_USERS[activeToken] && window.SmartLockerSupabase?.getClient) {
-        const origGetClient = window.SmartLockerSupabase.getClient.bind(window.SmartLockerSupabase);
-        window.SmartLockerSupabase.getClient = () => {
-            const demoUser = DEMO_USERS[activeToken];
-            const demoSession = { access_token: activeToken, user: demoUser };
-            return {
-                auth: {
-                    async getSession() { return { data: { session: demoSession }, error: null }; },
-                    async getUser() { return { data: { user: demoUser }, error: null }; },
-                    async updateUser({ data }) {
-                        Object.assign(demoUser.user_metadata, data || {});
-                        return { data: { user: demoUser }, error: null };
+        const origSupabase = window.SmartLockerSupabase;
+        const origGetClient = origSupabase.getClient.bind(origSupabase);
+        window.SmartLockerSupabase = Object.freeze({
+            isConfigured: origSupabase.isConfigured.bind(origSupabase),
+            getClient() {
+                const demoUser = DEMO_USERS[activeToken];
+                const demoSession = { access_token: activeToken, user: demoUser };
+                return {
+                    auth: {
+                        async getSession() { return { data: { session: demoSession }, error: null }; },
+                        async getUser() { return { data: { user: demoUser }, error: null }; },
+                        async updateUser({ data }) {
+                            Object.assign(demoUser.user_metadata, data || {});
+                            return { data: { user: demoUser }, error: null };
+                        },
+                        async signOut() {
+                            window.SmartLockerDemoAuth.clear();
+                            try { await origGetClient().auth.signOut({ scope: 'local' }); } catch (_) {}
+                            return { error: null };
+                        },
+                        onAuthStateChange() { return { data: { subscription: { unsubscribe() {} } } }; },
                     },
-                    async signOut() {
-                        window.SmartLockerDemoAuth.clear();
-                        try { await origGetClient().auth.signOut({ scope: 'local' }); } catch (_) {}
-                        return { error: null };
-                    },
-                    onAuthStateChange() { return { data: { subscription: { unsubscribe() {} } } }; },
-                },
-            };
-        };
+                };
+            },
+        });
     }
 
     document.addEventListener('DOMContentLoaded', async () => {

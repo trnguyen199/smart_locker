@@ -10,4 +10,7 @@ return [
     ['id' => 7, 'code' => 'TỦ 07', 'type' => 'THERMAL', 'status' => 'AVAILABLE', 'temp' => 25.0],
     ['id' => 8, 'code' => 'TỦ 08', 'type' => 'THERMAL', 'status' => 'AVAILABLE', 'temp' => 25.0],
     ['id' => 9, 'code' => 'TỦ 09', 'type' => 'THERMAL', 'status' => 'AVAILABLE', 'temp' => 25.0],
+    ['id' => 10, 'code' => 'TỦ 10', 'type' => 'THERMAL', 'status' => 'AVAILABLE', 'temp' => 25.0],
+    ['id' => 11, 'code' => 'TỦ 11', 'type' => 'THERMAL', 'status' => 'AVAILABLE', 'temp' => 25.0],
+    ['id' => 12, 'code' => 'TỦ 12', 'type' => 'THERMAL', 'status' => 'AVAILABLE', 'temp' => 25.0],
 ];

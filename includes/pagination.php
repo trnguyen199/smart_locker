@@ -14,10 +14,10 @@ function paginationPositiveInteger($value, int $default): int
 
 function paginateItems(array $items, array $query): array
 {
-    $pageSizes = [9, 18, 27];
-    $perPage = paginationPositiveInteger($query['per_page'] ?? 9, 9);
+    $pageSizes = [12, 24, 36];
+    $perPage = paginationPositiveInteger($query['per_page'] ?? 12, 12);
     if (!in_array($perPage, $pageSizes, true)) {
-        $perPage = 9;
+        $perPage = 12;
     }
 
     $total = count($items);

@@ -208,14 +208,31 @@ function Cell({
         size={[0.95, 0.04, 0.5]}
         color="#9cb3bb"
       />
-      {locker.parcel === "LOADED" && (
-        <Panel
-          position={[0, -0.18, -0.04]}
-          size={[0.45, 0.29, 0.36]}
-          color="#b88452"
-          metalness={0}
-        />
-      )}
+      {locker.parcel === "LOADED" &&
+        (locker.itemCategory === "DRINK" ? (
+          <group position={[0, -0.17, -0.04]}>
+            <mesh>
+              <cylinderGeometry args={[0.1, 0.11, 0.3, 18]} />
+              <meshStandardMaterial color="#1ea7dc" metalness={0.1} roughness={0.25} />
+            </mesh>
+            <mesh position={[0, 0.175, 0]}>
+              <cylinderGeometry args={[0.055, 0.06, 0.06, 16]} />
+              <meshStandardMaterial color="#0f4c64" metalness={0.2} roughness={0.3} />
+            </mesh>
+          </group>
+        ) : locker.itemCategory === "FOOD" ? (
+          <group position={[0, -0.22, -0.04]}>
+            <Panel position={[0, 0, 0]} size={[0.42, 0.17, 0.34]} color="#d97736" metalness={0} />
+            <Panel position={[0, 0.1, 0]} size={[0.44, 0.04, 0.36]} color="#fef3c7" metalness={0} />
+          </group>
+        ) : (
+          <Panel
+            position={[0, -0.18, -0.04]}
+            size={[0.45, 0.29, 0.36]}
+            color="#b88452"
+            metalness={0}
+          />
+        ))}
       {locker.mode !== "OFF" && (
         <ThermalEffect mode={locker.mode} power={locker.power} />
       )}
@@ -366,8 +383,8 @@ function SideStation({
   return (
     <group position={[3.35, -0.1, 0]}>
       <Panel
-        position={[0, -0.25, -0.28]}
-        size={[2.05, 5.1, 0.85]}
+        position={[0, -0.45, -0.28]}
+        size={[2.05, 5.65, 0.85]}
         color="#687e8f"
       />
       <Panel
@@ -512,11 +529,11 @@ function SideStation({
         />
       </mesh>
       <Panel
-        position={[0, -2.78, 0.31]}
+        position={[0, -2.98, 0.31]}
         size={[1.47, 0.26, 0.09]}
         color="#0c2535"
       />
-      <Text position={[0, -2.78, 0.37]} fontSize={0.08} color="#b3d6db">
+      <Text position={[0, -2.98, 0.37]} fontSize={0.08} color="#b3d6db">
         CUA LAY HANG
       </Text>
     </group>
@@ -529,13 +546,13 @@ function ScreenFocus({ active }: { active: boolean }) {
     if (previous.current === active) return;
     previous.current = active;
     camera.position.set(
-      active ? 3.55 : 3.2,
-      active ? 1.55 : 2.3,
-      active ? 4.8 : 9.4,
+      active ? 3.55 : 3.4,
+      active ? 1.55 : 1.8,
+      active ? 4.8 : 10.7,
     );
     const orbit = controls as
       { target?: THREE.Vector3; update?: () => void } | undefined;
-    orbit?.target?.set(active ? 3.35 : 0.7, active ? 1.05 : 0, 0);
+    orbit?.target?.set(active ? 3.35 : 0.7, active ? 1.05 : -0.58, 0);
     orbit?.update?.();
   });
   return null;
@@ -581,7 +598,7 @@ export default function LockerScene({
 }) {
   return (
     <div className="scene">
-      <Canvas shadows camera={{ position: [3.2, 2.3, 9.4], fov: 42 }}>
+      <Canvas shadows camera={{ position: [3.4, 1.8, 10.7], fov: 42 }}>
         <color attach="background" args={["#dce8ec"]} />
         <ambientLight intensity={1.7} />
         <directionalLight
@@ -591,8 +608,8 @@ export default function LockerScene({
           shadow-mapSize={[1024, 1024]}
         />
         <Panel
-          position={[0, 0, -0.55]}
-          size={[4.15, 4.15, 0.2]}
+          position={[0, -0.62, -0.55]}
+          size={[4.15, 5.48, 0.2]}
           color="#dae4e8"
         />
         <Panel
@@ -606,7 +623,7 @@ export default function LockerScene({
           color="#16a34a"
         />
         <Panel
-          position={[0, -2.12, -0.3]}
+          position={[0, -3.38, -0.3]}
           size={[4.28, 0.18, 0.55]}
           color="#17425e"
         />
@@ -636,16 +653,16 @@ export default function LockerScene({
           />
         ))}
         <ContactShadows
-          position={[0.7, -2.25, 0]}
+          position={[0.7, -3.48, 0]}
           opacity={0.3}
-          scale={12}
+          scale={13}
           blur={2.6}
         />
         <OrbitControls
           makeDefault
-          target={[0.7, 0, 0]}
+          target={[0.7, -0.58, 0]}
           minDistance={5}
-          maxDistance={18}
+          maxDistance={20}
           minPolarAngle={0.65}
           maxPolarAngle={1.85}
         />

@@ -43,6 +43,8 @@ bool unlocked[3] = { false, false, false };
 bool relayState[3] = { false, false, false };
 String slotMode[3] = { "OFF", "OFF", "OFF" };
 float currentTemp[3] = { 25.0, 25.0, 25.0 };
+float lastRawSensorTemp[3] = { -999.0, -999.0, -999.0 };
+unsigned long lastManualTempMs[3] = { 0, 0, 0 };
 int lastRawSwitch[3] = { LOW, LOW, LOW };
 
 WiFiClient wifiClient;

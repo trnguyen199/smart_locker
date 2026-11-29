@@ -5,8 +5,8 @@ $simUrl = rtrim(slEnv('SIM_SERVER_URL', 'http://127.0.0.1:3001'), '/');
 pageStart('Mô phỏng 3D', 'simulation');
 pageHeading(
     'DIGITAL TWIN · MÔ PHỎNG 3D & KẾT NỐI WOKWI',
-    'Mô phỏng 3D Smart Locker (9 ngăn)',
-    'Quan sát trực tiếp 9 ngăn tủ 3D, màn hình cảm ứng OTP, điều chỉnh nhiệt độ, đóng mở cửa và đồng bộ thời gian thực với Wokwi (wokwi.com).',
+    'Mô phỏng 3D Smart Locker (12 ngăn)',
+    'Quan sát trực tiếp 12 ngăn tủ 3D, màn hình cảm ứng OTP, điều chỉnh nhiệt độ, đóng mở cửa và đồng bộ thời gian thực với Wokwi (wokwi.com).',
     '<a class="button button-light" href="lockers.php">' . icon('locker') . ' Gửi &amp; nhận hàng</a> <a class="button button-dark" href="' . e($simUrl) . '" target="_blank" rel="noopener">Mở toàn màn hình ' . icon('arrow') . '</a>'
 );
 ?>

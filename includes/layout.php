@@ -26,7 +26,7 @@ function pageStart(string $title, string $active = '', string $area = 'app'): vo
     <title><?= e($title) ?> · Smart Locker Business</title>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <link rel="icon" href="assets/images/favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="assets/css/webapp.css">
+    <link rel="stylesheet" href="assets/css/webapp.css?v=<?= @filemtime(__DIR__ . '/../assets/css/webapp.css') ?: 1 ?>">
 </head>
 <body class="<?= $area === 'app' ? 'app-body auth-pending' : 'site-body' ?>" data-requires-auth="<?= $area === 'app' ? 'true' : 'false' ?>" data-active-page="<?= e($active) ?>">
 <script>try{var h=JSON.parse(localStorage.getItem('smart_locker_session_hint')||'null');window.__slHint=h;if(h&&h.accountType){document.body.dataset.accountType=h.accountType;document.body.dataset.authHint='1';document.body.classList.remove('auth-pending');if(typeof h.hasLockerAccess==='boolean'){document.body.dataset.lockerAccess=h.hasLockerAccess?'granted':'denied';}}var pg=document.body.dataset.activePage||'';if(['dashboard','lockers','history','admin'].includes(pg)&&!sessionStorage.getItem('smart_locker_cache_v1')){document.body.classList.add('data-loading');}}catch(_){}</script>
@@ -41,7 +41,7 @@ function pageStart(string $title, string $active = '', string $area = 'app'): vo
         <span class="nav-caption">KHÔNG GIAN LÀM VIỆC</span>
         <nav class="app-nav">
             <?php foreach ($navigation as [$key, $url, $glyph, $label]): ?>
-                <a href="<?= $url ?>" class="<?= $active === $key ? 'active' : '' ?>" <?= $active === $key ? 'aria-current="page"' : '' ?>><?= icon($glyph) ?><span><?= $label ?></span><?= $key === 'lockers' ? '<small>09</small>' : '' ?></a>
+                <a href="<?= $url ?>" class="<?= $active === $key ? 'active' : '' ?>" <?= $active === $key ? 'aria-current="page"' : '' ?>><?= icon($glyph) ?><span><?= $label ?></span><?= $key === 'lockers' ? '<small>12</small>' : '' ?></a>
             <?php endforeach; ?>
                 <span class="nav-caption" data-company-only hidden>QUẢN TRỊ DOANH NGHIỆP</span>
                 <a href="admin.php" data-company-only hidden class="<?= $active === 'admin' ? 'active' : '' ?>"><?= icon('shield') ?><span>Quản lý hệ thống</span></a>
@@ -81,11 +81,17 @@ function pageEnd(array $scripts = []): void
         <footer class="site-footer"><div class="site-container footer-grid"><div><?= brand() ?><p>Một không gian gọn gàng hơn.<br>Một trải nghiệm giao nhận tốt hơn.</p></div><div><strong>Sản phẩm</strong><a href="login.php?type=user">Đăng nhập người dùng</a><a href="register.php?type=company">Đăng ký cho công ty</a><a href="dashboard.php">Mở không gian làm việc</a></div><div><strong>Đồng hành</strong><a href="support.php">Trung tâm hỗ trợ</a><a href="support.php#faq">Câu hỏi thường gặp</a><a href="support.php#new-ticket">Gửi yêu cầu hỗ trợ</a></div></div><div class="site-container footer-bottom"><span>© <?= date('Y') ?> Smart Locker Business</span><span>Được thiết kế cho những ngày làm việc kết nối.</span></div></footer>
         <?php
     }
-    echo '<script>try{var h=JSON.parse(localStorage.getItem("smart_locker_session_hint")||"null");if(h&&h.accountType){var c=h.accountType==="company",m={"[data-user-name]":h.name,"[data-user-email]":h.email,"[data-user-initials]":h.initials,"[data-company-name]":h.company||(c?"Không gian doanh nghiệp":"Chưa liên kết công ty"),"[data-workspace-label]":c?(h.company||"Không gian doanh nghiệp"):"Không gian người dùng","[data-workspace-role]":c?"Không gian doanh nghiệp · Quản trị":(h.company?"Thành viên · "+h.company:"Tài khoản cá nhân"),"[data-workspace-crumb]":c?"Không gian doanh nghiệp":"Không gian người dùng","[data-account-type-label]":c?"Doanh nghiệp (Quản trị)":"Người dùng","[data-workspace-panel-title]":c?"Không gian doanh nghiệp":"Không gian người dùng"};for(var s in m){document.querySelectorAll(s).forEach(function(el){if(el.matches("input"))el.value=m[s];else el.textContent=m[s];});}document.querySelectorAll("[data-user-only]").forEach(function(el){el.hidden=false;});document.querySelectorAll("[data-guest-only]").forEach(function(el){el.hidden=true;});document.querySelectorAll("[data-company-only]").forEach(function(el){el.hidden=!c;});document.querySelectorAll("[data-personal-only]").forEach(function(el){el.hidden=c;});if(document.body.dataset.activePage==="dashboard"&&h.name){var t=document.querySelector(".page-heading h1"),e=document.querySelector(".page-heading .eyebrow");if(t)t.textContent="Chào "+h.name+", một ngày tốt lành!";if(e)e.textContent=c?"KHÔNG GIAN DOANH NGHIỆP":"KHÔNG GIAN NGƯỜI DÙNG";}}}catch(_){}</script>';
-    echo '<script src="config/supabase.js"></script>';
+    echo '<script>try{var h=JSON.parse(localStorage.getItem("smart_locker_session_hint")||"null");if(h&&h.accountType){var c=h.accountType==="company",m={"[data-user-name]":h.name,"[data-user-email]":h.email,"[data-user-initials]":h.initials,"[data-company-name]":h.company||(c?"Không gian doanh nghiệp":"Chưa liên kết công ty"),"[data-workspace-label]":c?(h.company||"Không gian doanh nghiệp"):"Không gian người dùng","[data-workspace-role]":h.roleLabel||(c?"Không gian doanh nghiệp · Quản trị":(h.company?"Thành viên · "+h.company:"Tài khoản cá nhân")),"[data-workspace-crumb]":c?"Không gian doanh nghiệp":"Không gian người dùng","[data-account-type-label]":c?"Doanh nghiệp (Quản trị)":"Người dùng","[data-workspace-panel-title]":c?"Không gian doanh nghiệp":"Không gian người dùng"};for(var s in m){document.querySelectorAll(s).forEach(function(el){if(el.matches("input"))el.value=m[s];else el.textContent=m[s];});}document.querySelectorAll("[data-user-only]").forEach(function(el){el.hidden=false;});document.querySelectorAll("[data-guest-only]").forEach(function(el){el.hidden=true;});document.querySelectorAll("[data-company-only]").forEach(function(el){el.hidden=!c;});document.querySelectorAll("[data-personal-only]").forEach(function(el){el.hidden=c;});if(document.body.dataset.activePage==="dashboard"&&h.name){var t=document.querySelector(".page-heading h1"),e=document.querySelector(".page-heading .eyebrow");if(t)t.textContent="Chào "+h.name+", một ngày tốt lành!";if(e)e.textContent=c?"KHÔNG GIAN DOANH NGHIỆP":"KHÔNG GIAN NGƯỜI DÙNG";}}}catch(_){}</script>';
+    echo '<script src="config/supabase.js?v=' . (@filemtime(__DIR__ . '/../config/supabase.js') ?: 1) . '"></script>';
     echo '<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>';
-    echo '<script src="assets/js/supabase-client.js"></script><script src="assets/js/demo-auth.js"></script><script src="assets/js/app.js"></script><script src="assets/js/auth.js"></script><script src="assets/js/api.js"></script>';
-    foreach ($scripts as $script) echo '<script src="assets/js/' . e($script) . '"></script>';
+    foreach (['supabase-client.js', 'demo-auth.js', 'app.js', 'auth.js', 'api.js'] as $coreScript) {
+        $ver = @filemtime(__DIR__ . '/../assets/js/' . $coreScript) ?: 1;
+        echo '<script src="assets/js/' . e($coreScript) . '?v=' . $ver . '"></script>';
+    }
+    foreach ($scripts as $script) {
+        $ver = @filemtime(__DIR__ . '/../assets/js/' . $script) ?: 1;
+        echo '<script src="assets/js/' . e($script) . '?v=' . $ver . '"></script>';
+    }
     echo '</body></html>';
 }
 function pageHeading(string $eyebrow, string $title, string $description, string $actions = ''): void

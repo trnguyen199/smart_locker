@@ -43,15 +43,32 @@ window.SmartLockerAPI = (() => {
         });
     }
 
-    async function getAccessToken() {
+    function clearAuthCaches() {
+        try {
+            window.__slBackendIdentity = null;
+            localStorage.removeItem('smart_locker_session_hint');
+            localStorage.removeItem('smart_locker_admin_email');
+            sessionStorage.removeItem('smart_locker_auth_cache_v1');
+            sessionStorage.removeItem('smart_locker_cache_v1');
+        } catch (_) {}
+    }
+
+    async function getAccessToken({ forceRefresh = false } = {}) {
         const demoToken = window.SmartLockerDemoAuth?.getToken?.();
         if (demoToken) return demoToken;
         if (!window.SmartLockerSupabase?.isConfigured()) return null;
-        const { data } = await window.SmartLockerSupabase.getClient().auth.getSession();
+        const client = window.SmartLockerSupabase.getClient();
+        if (forceRefresh && typeof client.auth.refreshSession === 'function') {
+            try {
+                const { data } = await client.auth.refreshSession();
+                if (data?.session?.access_token) return data.session.access_token;
+            } catch (_) {}
+        }
+        const { data } = await client.auth.getSession();
         return data?.session?.access_token || null;
     }
 
-    async function request(endpoint, { method = 'GET', body = null } = {}) {
+    async function request(endpoint, { method = 'GET', body = null, _retriedAuth = false } = {}) {
         const token = await getAccessToken();
         const headers = { 'Content-Type': 'application/json', 'Accept': 'application/json' };
         if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -62,9 +79,29 @@ window.SmartLockerAPI = (() => {
             body: body ? JSON.stringify(body) : undefined,
         });
 
+        if (res.status === 401 && !_retriedAuth && !window.SmartLockerDemoAuth?.getToken?.() && window.SmartLockerSupabase?.isConfigured()) {
+            const freshToken = await getAccessToken({ forceRefresh: true });
+            if (freshToken && freshToken !== token) {
+                return request(endpoint, { method, body, _retriedAuth: true });
+            }
+        }
+
         let payload = {};
         try { payload = await res.json(); } catch (_) { payload = { ok: false, error: 'Phản hồi không phải JSON hợp lệ.' }; }
         if (!res.ok || payload.ok === false) {
+            if (res.status === 401 && document.body.dataset.requiresAuth === 'true' && !window.__slRedirectingAuth) {
+                window.__slRedirectingAuth = true;
+                clearAuthCaches();
+                updateBanner('Phiên đăng nhập đã hết hạn, đang chuyển về trang đăng nhập…', 'offline');
+                try {
+                    if (window.SmartLockerDemoAuth?.getToken?.()) window.SmartLockerDemoAuth.clear();
+                    else if (window.SmartLockerSupabase?.isConfigured()) {
+                        await window.SmartLockerSupabase.getClient().auth.signOut({ scope: 'local' });
+                    }
+                } catch (_) {}
+                const file = location.pathname.split('/').pop() || 'dashboard.php';
+                location.replace('login.php?next=' + encodeURIComponent(file + location.search));
+            }
             const err = new Error(payload.error || `Lỗi API (${res.status})`);
             err.status = res.status;
             err.code = payload.code || '';
@@ -73,8 +110,11 @@ window.SmartLockerAPI = (() => {
         return payload;
     }
 
+    let lastBanner = { text: 'Trực tuyến · Đồng bộ thời gian thực', mode: 'online' };
+
     // Cập nhật thanh trạng thái .environment-note có sẵn trên mọi trang của main
     function updateBanner(text, mode = 'online') {
+        lastBanner = { text, mode };
         const note = document.querySelector('.environment-note');
         if (!note) return;
         const dot = note.querySelector('.status-dot');
@@ -87,6 +127,7 @@ window.SmartLockerAPI = (() => {
 
     function applyBackendIdentity(user) {
         if (!user) return;
+        window.__slBackendIdentity = user;
         const isAdmin = user.role === 'ADMIN';
         const hasAccess = Boolean(user.has_locker_access ?? isAdmin);
         document.body.dataset.accountType = isAdmin ? 'company' : 'user';
@@ -121,23 +162,39 @@ window.SmartLockerAPI = (() => {
         document.querySelectorAll('[data-workspace-role]').forEach(el => {
             el.textContent = roleText;
         });
+        if (document.body.dataset.activePage === 'dashboard') {
+            const eyebrow = document.querySelector('.page-heading .eyebrow');
+            if (eyebrow) eyebrow.textContent = isAdmin ? 'KHÔNG GIAN DOANH NGHIỆP' : 'KHÔNG GIAN NGƯỜI DÙNG';
+            if (user.full_name) {
+                const heading = document.querySelector('.page-heading h1');
+                if (heading) heading.textContent = `Chào ${user.full_name}, một ngày tốt lành!`;
+            }
+        }
         try {
             if (isAdmin && user.email) {
                 localStorage.setItem('smart_locker_admin_email', String(user.email).toLowerCase());
             } else {
                 localStorage.removeItem('smart_locker_admin_email');
             }
-            const hint = JSON.parse(localStorage.getItem('smart_locker_session_hint') || 'null');
-            if (hint) {
-                hint.accountType = isAdmin ? 'company' : 'user';
-                hint.hasLockerAccess = hasAccess;
-                hint.roleLabel = roleText;
-                if (user.company_name) hint.company = user.company_name;
-                else delete hint.company;
-                localStorage.setItem('smart_locker_session_hint', JSON.stringify(hint));
-            }
+            const prevHint = JSON.parse(localStorage.getItem('smart_locker_session_hint') || 'null');
+            const displayName = user.full_name || prevHint?.name || user.email?.split('@')[0] || 'Bạn';
+            const words = displayName.trim().split(/\s+/u);
+            const initials = prevHint?.initials || ((words[0]?.[0] || 'S') + (words.length > 1 ? words.at(-1)[0] : '')).toUpperCase();
+            const hint = {
+                ...(prevHint && typeof prevHint === 'object' ? prevHint : {}),
+                name: displayName,
+                email: user.email || prevHint?.email || '',
+                initials,
+                accountType: isAdmin ? 'company' : 'user',
+                hasLockerAccess: hasAccess,
+                roleLabel: roleText,
+                backendRole: user.role || 'RECEIVER',
+            };
+            if (user.company_name) hint.company = user.company_name;
+            else delete hint.company;
+            localStorage.setItem('smart_locker_session_hint', JSON.stringify(hint));
             sessionStorage.setItem('smart_locker_auth_cache_v1', JSON.stringify({
-                owner: getSessionOwnerKey(),
+                owner: getSessionOwnerKey() || user.email || '',
                 user,
             }));
         } catch (_) {}
@@ -444,6 +501,9 @@ window.SmartLockerAPI = (() => {
         createBooking: async (data) => {
             return request('api/create_booking.php', { method: 'POST', body: data });
         },
+        cancelBooking: async (bookingId) => {
+            return request('api/cancel_booking.php', { method: 'POST', body: { booking_id: Number(bookingId) } });
+        },
         verifyOtp: async (otp, lockerId = 0) => {
             return request('api/verify_otp.php', { method: 'POST', body: { otp, locker_id: Number(lockerId) || 0 } });
         },
@@ -452,6 +512,9 @@ window.SmartLockerAPI = (() => {
         },
         resetLocker: async (lockerId) => {
             return request('api/reset_locker.php', { method: 'POST', body: { locker_id: lockerId } });
+        },
+        shutoffLocker: async (lockerId, action = 'shutoff', reason = 'Ngắt tủ xử lý sự cố') => {
+            return request('api/shutoff_locker.php', { method: 'POST', body: { locker_id: lockerId, action, reason } });
         },
         setLockerTemp: async (lockerId, targetTemp) => {
             return request('api/lockers.php', { method: 'PATCH', body: { locker_id: lockerId, target_temp: Number(targetTemp) } });
@@ -539,20 +602,92 @@ window.SmartLockerAPI = (() => {
         if (tempBox && !form.querySelector('#otp-expiry')) {
             const expField = document.createElement('div');
             expField.className = 'field';
-            expField.innerHTML = '<label for="otp-expiry">Thời hạn mã OTP</label><select id="otp-expiry" name="expires_in_minutes"><option value="1440" selected>24 giờ (Tiêu chuẩn)</option><option value="720">12 giờ</option><option value="240">4 giờ (Đồ nóng/lạnh)</option><option value="2">2 phút (Demo quá hạn OTP)</option></select>';
+            expField.innerHTML = '<label for="otp-expiry">Thời hạn mã OTP</label><select id="otp-expiry" name="expires_in_minutes"><option value="1440" selected>24 giờ (Tiêu chuẩn)</option><option value="720">12 giờ</option><option value="240">4 giờ (Đồ nóng/lạnh)</option><option value="2">2 phút (Kiểm tra quá hạn OTP)</option></select>';
             tempBox.parentNode.insertBefore(expField, tempBox);
         }
 
-        // Hộp hiển thị mã Smart OTP sau khi tạo đơn
+        // Hộp hiển thị mã Smart OTP sau khi tạo đơn + nút Hủy
+        let activeBookingId = 0;
         let otpBox = document.getElementById('otp-result-card');
         if (!otpBox) {
             otpBox = document.createElement('div');
             otpBox.id = 'otp-result-card';
             otpBox.hidden = true;
             otpBox.style.cssText = 'margin-top:16px;padding:14px;border-radius:12px;background:#f0faf4;border:1px solid #a3cfbb';
-            otpBox.innerHTML = '<strong style="display:block;margin-bottom:6px;color:#163d35">Đã cấp mã Smart OTP thành công!</strong><small id="res-slot-info" style="display:block;margin-bottom:8px;color:#334155"></small><div style="display:flex;justify-content:space-between;gap:8px;font-size:13px"><span>OTP Shipper: <strong id="res-shipper-otp">------</strong></span><span>OTP Nhận: <strong id="res-receiver-otp">------</strong></span></div>';
+            otpBox.innerHTML = `
+                <strong style="display:block;margin-bottom:6px;color:#163d35">Đã cấp mã Smart OTP thành công!</strong>
+                <small id="res-slot-info" style="display:block;margin-bottom:10px;color:#334155"></small>
+                <div style="display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:10px;border-radius:8px;background:#fff;border:1px solid #d1e7dd;margin-bottom:12px">
+                    <span>OTP Gửi (Shipper): <strong id="res-shipper-otp" style="font-size:15px;letter-spacing:1px;color:#163d35">------</strong></span>
+                    <span>OTP Nhận: <strong id="res-receiver-otp" style="font-size:15px;letter-spacing:1px;color:#0f5132">------</strong></span>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                    <button type="button" class="button button-danger button-sm" id="btn-cancel-booking">Hủy đơn gửi &amp; trả tủ</button>
+                </div>
+            `;
             card.appendChild(otpBox);
         }
+
+        let otpModal = document.getElementById('otp-confirm-dialog');
+        if (!otpModal) {
+            otpModal = document.createElement('dialog');
+            otpModal.id = 'otp-confirm-dialog';
+            otpModal.className = 'dialog';
+            otpModal.setAttribute('aria-labelledby', 'otp-dialog-title');
+            otpModal.innerHTML = `
+                <div class="dialog-head">
+                    <h2 id="otp-dialog-title">Mã Smart OTP gửi &amp; nhận hàng</h2>
+                    <button class="icon-button" type="button" data-close-dialog aria-label="Đóng">×</button>
+                </div>
+                <div class="dialog-body">
+                    <p id="dlg-slot-info" style="margin:0 0 14px;color:var(--muted);font-size:13px"></p>
+                    <div class="otp-pair-grid">
+                        <div style="padding:12px;border-radius:10px;background:#f0faf4;border:1px solid #a3cfbb;text-align:center">
+                            <small style="display:block;color:#334155;margin-bottom:4px">OTP Bỏ hàng (Shipper)</small>
+                            <strong id="dlg-shipper-otp" style="font-size:22px;letter-spacing:2px;color:#163d35">------</strong>
+                        </div>
+                        <div style="padding:12px;border-radius:10px;background:#f8fbf9;border:1px solid #cbd5e1;text-align:center">
+                            <small style="display:block;color:#334155;margin-bottom:4px">OTP Nhận hàng</small>
+                            <strong id="dlg-receiver-otp" style="font-size:22px;letter-spacing:2px;color:#0f5132">------</strong>
+                        </div>
+                    </div>
+                    <div class="hero-actions" style="margin-bottom:0;gap:10px;justify-content:flex-end">
+                        <button type="button" class="button button-danger button-sm" id="btn-dlg-cancel-booking">Hủy đơn gửi &amp; trả tủ</button>
+                        <button type="button" class="button button-dark button-sm" data-close-dialog>Xong, giữ mã OTP</button>
+                    </div>
+                </div>
+            `;
+            (document.getElementById('main-content') || document.body).appendChild(otpModal);
+        }
+
+        async function cancelActiveBooking(triggerBtn) {
+            if (!activeBookingId) return;
+            if (triggerBtn) triggerBtn.disabled = true;
+            try {
+                const res = await api.cancelBooking(activeBookingId);
+                window.showToast?.(res.message);
+                activeBookingId = 0;
+                otpBox.hidden = true;
+                if (otpModal?.open) otpModal.close();
+                const formCard = document.getElementById('booking-form-card');
+                const promptEl = document.getElementById('booking-prompt');
+                const lblEl = document.getElementById('selected-locker-label');
+                const idEl = document.getElementById('selected_locker_id');
+                if (idEl) idEl.value = '';
+                if (formCard) formCard.hidden = true;
+                if (promptEl) promptEl.hidden = false;
+                if (lblEl) lblEl.textContent = 'Chọn một ngăn tủ để xem biểu mẫu';
+                const refreshed = await api.getLockers();
+                applyPageData('lockers', refreshed);
+            } catch (err) {
+                window.showToast?.(err.message, true);
+            } finally {
+                if (triggerBtn) triggerBtn.disabled = false;
+            }
+        }
+
+        document.getElementById('btn-cancel-booking')?.addEventListener('click', (ev) => cancelActiveBooking(ev.currentTarget));
+        document.getElementById('btn-dlg-cancel-booking')?.addEventListener('click', (ev) => cancelActiveBooking(ev.currentTarget));
 
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -564,24 +699,33 @@ window.SmartLockerAPI = (() => {
             const expiresInMinutes = Number(document.getElementById('otp-expiry')?.value || 1440);
 
             if (!lockerId) return window.showToast?.('Vui lòng chọn một ngăn tủ trống.', true);
-            if (!recipientEmail) return window.showToast?.('Vui lòng nhập email người nhận.', true);
 
             if (btn) btn.disabled = true;
             try {
-                const res = await api.createBooking({
+                const payload = {
                     locker_id: lockerId,
                     category,
-                    recipient_email: recipientEmail,
                     target_temp: targetTemp,
                     expires_in_minutes: expiresInMinutes,
-                });
+                };
+                if (recipientEmail) payload.recipient_email = recipientEmail;
+                const res = await api.createBooking(payload);
                 window.showToast?.(res.message);
+                activeBookingId = Number(res.booking.id || 0);
+                const infoText = `Đơn #SL${String(activeBookingId).padStart(5, '0')} · Tủ ${String(res.booking.slot).padStart(2, '0')} · Mục tiêu ${res.booking.target_temp}°C · Hết hạn: ${formatDateVN(res.booking.expires_at)}`;
+
                 otpBox.hidden = false;
                 document.getElementById('res-shipper-otp').textContent = res.booking.shipper_otp;
                 document.getElementById('res-receiver-otp').textContent = res.booking.receiver_otp;
-                document.getElementById('res-slot-info').textContent = `Tủ ${String(res.booking.slot).padStart(2, '0')} · Mục tiêu ${res.booking.target_temp}°C · Hết hạn: ${formatDateVN(res.booking.expires_at)}`;
+                document.getElementById('res-slot-info').textContent = infoText;
+
+                document.getElementById('dlg-shipper-otp').textContent = res.booking.shipper_otp;
+                document.getElementById('dlg-receiver-otp').textContent = res.booking.receiver_otp;
+                document.getElementById('dlg-slot-info').textContent = infoText;
+                if (typeof otpModal.showModal === 'function') otpModal.showModal();
+
                 const refreshed = await api.getLockers();
-                updateLockerTiles(refreshed.lockers, false);
+                applyPageData('lockers', refreshed);
             } catch (err) {
                 window.showToast?.(err.message, true);
             } finally {
@@ -603,7 +747,7 @@ window.SmartLockerAPI = (() => {
             selField.className = 'field';
             selField.style.cssText = 'max-width:300px;margin:0 auto 14px;text-align:left';
             let opts = '<option value="0">Tự động tìm ngăn tủ theo mã OTP</option>';
-            for (let i = 1; i <= 9; i++) opts += `<option value="${i}">Tủ ${String(i).padStart(2, '0')}</option>`;
+            for (let i = 1; i <= 12; i++) opts += `<option value="${i}">Tủ ${String(i).padStart(2, '0')}</option>`;
             selField.innerHTML = `<label for="receive-locker-id">Chọn ngăn tủ (không bắt buộc)</label><select id="receive-locker-id">${opts}</select>`;
             form.insertBefore(selField, otpField);
         }
@@ -767,7 +911,9 @@ window.SmartLockerAPI = (() => {
             case 'DOOR_OPENED':
                 return `${slot}: Cửa vừa mở`;
             case 'CREATE_BOOKING':
-                return `${slot}: Có đơn mới cho ${meta.recipient_email || 'người nhận'}`;
+                return `${slot}: Có đơn mới`;
+            case 'CANCEL_BOOKING':
+                return `${slot}: Đã hủy đơn đặt tủ`;
             case 'VERIFY_SHIPPER_OTP':
                 return `${slot}: Shipper đã xác thực OTP mở cửa bỏ hàng`;
             case 'VERIFY_RECEIVER_OTP':
@@ -821,18 +967,24 @@ window.SmartLockerAPI = (() => {
                 const l = lockerById.get(Number(b.locker_id));
                 const doorText = l ? (l.door_locked ? 'Cửa đang đóng' : 'Cửa đang mở') : '—';
                 const itemText = l?.has_item ? 'Đã bỏ hàng vào tủ' : 'Chưa có hàng';
+                const canCancel = !l?.has_item || res.user_role === 'ADMIN';
                 return `<tr>
                     <td><strong class="table-title">#SL${String(b.id).padStart(5, '0')}</strong><small>${escapeHtml(categoryText(b.category))} · ${escapeHtml(b.target_temp)}°C</small></td>
                     <td><span class="table-locker">Tủ ${String(b.slot || b.locker_id).padStart(2, '0')}</span></td>
-                    <td>${escapeHtml(b.sender_email || '')} → ${escapeHtml(b.recipient_email || '')}</td>
+                    <td>${escapeHtml(b.sender_email || '')}</td>
                     <td><strong>${escapeHtml(doorText)}</strong><small style="display:block;color:var(--muted)">${escapeHtml(itemText)} · ${l ? Number(l.current_temp).toFixed(1) + '°C' : ''}</small></td>
-                    <td><span class="status-badge ${statusBadgeClass(l?.status || b.status)}"><i></i>${escapeHtml(statusText(l?.status || b.status))}</span></td>
+                    <td>
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                            <span class="status-badge ${statusBadgeClass(l?.status || b.status)}"><i></i>${escapeHtml(statusText(l?.status || b.status))}</span>
+                            ${canCancel ? `<button type="button" class="button button-danger button-sm" data-cancel-booking="${Number(b.id)}">Hủy đơn</button>` : ''}
+                        </div>
+                    </td>
                 </tr>`;
             }).join('')
             : '<tr><td colspan="5" style="text-align:center;padding:16px;color:var(--muted)">Chưa có đơn hàng đang mở liên quan tới tài khoản của bạn.</td></tr>';
 
         const eventsHtml = events.length
-            ? events.map(ev => `<li style="padding:6px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:10px;font-size:12.5px"><span>${escapeHtml(formatMemberEventLabel(ev))}</span><small style="color:var(--muted);white-space:nowrap">${escapeHtml(formatDateVN(ev.created_at))}</small></li>`).join('')
+            ? events.map(ev => `<li class="member-sync-event"><span>${escapeHtml(formatMemberEventLabel(ev))}</span><small>${escapeHtml(formatDateVN(ev.created_at))}</small></li>`).join('')
             : '<li style="color:var(--muted);font-size:12.5px">Chưa có sự kiện đồng bộ mới.</li>';
 
         panel.innerHTML = `
@@ -843,19 +995,35 @@ window.SmartLockerAPI = (() => {
                 </div>
                 <span class="status-badge status-available"><i></i>Live Sync (${activeBookings.length} đơn đang chạy)</span>
             </div>
-            <div class="panel-body" style="display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:18px;align-items:start">
+            <div class="panel-body member-sync-grid">
                 <div class="table-wrap">
                     <table>
-                        <thead><tr><th>Đơn hàng</th><th>Ngăn tủ</th><th>Người gửi → Người nhận</th><th>Cửa &amp; Hàng hóa</th><th>Trạng thái</th></tr></thead>
+                        <thead><tr><th>Đơn hàng</th><th>Ngăn tủ</th><th>Người gửi</th><th>Cửa &amp; Hàng hóa</th><th>Trạng thái &amp; Thao tác</th></tr></thead>
                         <tbody>${bookingsHtml}</tbody>
                     </table>
                 </div>
-                <div style="background:#f8fbf9;border:1px solid var(--line);border-radius:12px;padding:12px 14px">
+                <div class="member-sync-log">
                     <strong style="display:block;font-size:12px;margin-bottom:8px;color:#163d35">Hoạt động đóng/mở tủ liên quan</strong>
                     <ul style="list-style:none;margin:0;padding:0">${eventsHtml}</ul>
                 </div>
             </div>
         `;
+        panel.querySelectorAll('[data-cancel-booking]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const bid = Number(btn.dataset.cancelBooking);
+                if (!bid) return;
+                btn.disabled = true;
+                try {
+                    const cancelRes = await api.cancelBooking(bid);
+                    window.showToast?.(cancelRes.message);
+                    const refreshed = await api.getLockers();
+                    applyPageData('lockers', refreshed);
+                } catch (err) {
+                    window.showToast?.(err.message, true);
+                    btn.disabled = false;
+                }
+            });
+        });
     }
 
     function renderMemberSyncSkeleton() {
@@ -877,7 +1045,7 @@ window.SmartLockerAPI = (() => {
                 </div>
                 <span class="sl-skel" style="width:120px;height:24px">&nbsp;</span>
             </div>
-            <div class="panel-body" style="display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:18px">
+            <div class="panel-body member-sync-grid">
                 <div style="display:flex;flex-direction:column;gap:10px">
                     <span class="sl-skel" style="width:100%;height:38px">&nbsp;</span>
                     <span class="sl-skel" style="width:100%;height:38px">&nbsp;</span>
@@ -1009,18 +1177,32 @@ window.SmartLockerAPI = (() => {
         }
     }
 
-    async function hydratePage() {
+    let lockersPollTimer = null;
+    let hydrateSeq = 0;
+
+    async function hydratePage({ pjax = false } = {}) {
+        const mySeq = ++hydrateSeq;
+        if (lockersPollTimer) {
+            clearInterval(lockersPollTimer);
+            lockersPollTimer = null;
+        }
+        delete document.body.dataset.membersWired;
+
         const page = document.body.dataset.activePage || '';
         const requiresAuth = document.body.dataset.requiresAuth === 'true';
         const isDataPage = ['dashboard', 'lockers', 'history'].includes(page);
-        let backendUser = null;
+        let backendUser = window.__slBackendIdentity || null;
 
         // 1. Khôi phục tức thì danh tính backend & dữ liệu phiên vừa xem (<5ms, không nháy tab)
         try {
-            const authRaw = sessionStorage.getItem('smart_locker_auth_cache_v1');
-            const authParsed = authRaw ? JSON.parse(authRaw) : null;
-            if (authParsed?.user && authParsed.owner === getSessionOwnerKey()) {
-                backendUser = authParsed.user;
+            if (!backendUser) {
+                const authRaw = sessionStorage.getItem('smart_locker_auth_cache_v1');
+                const authParsed = authRaw ? JSON.parse(authRaw) : null;
+                if (authParsed?.user && authParsed.owner === getSessionOwnerKey()) {
+                    backendUser = authParsed.user;
+                }
+            }
+            if (backendUser) {
                 applyBackendIdentity(backendUser);
                 if (page === 'members' && backendUser?.role === 'ADMIN' && !document.body.dataset.membersWired) {
                     document.body.dataset.membersWired = '1';
@@ -1033,12 +1215,14 @@ window.SmartLockerAPI = (() => {
             const cached = getCachedLockers();
             if (cached) {
                 applyPageData(page, cached, { fromCache: true });
-            } else {
+            } else if (!pjax) {
                 updateBanner('Đang tải dữ liệu lần đầu…', 'online');
                 if (page === 'lockers') renderMemberSyncSkeleton();
             }
-        } else {
+        } else if (!pjax) {
             updateBanner('Trực tuyến · Đồng bộ thời gian thực', 'online');
+        } else {
+            updateBanner(lastBanner.text, lastBanner.mode);
         }
 
         // Gắn listener form sớm để người dùng thao tác được ngay
@@ -1049,30 +1233,47 @@ window.SmartLockerAPI = (() => {
 
         if (window.SmartLockerAuth?.ready) {
             const user = await window.SmartLockerAuth.ready;
+            if (mySeq !== hydrateSeq) return;
             if (!user && requiresAuth) return;
             if (user) {
                 if (MQTT_ENABLED) connectMqtt();
-                const syncTask = api.syncAuth().then(authState => {
-                    backendUser = authState.user || null;
-                    applyBackendIdentity(backendUser);
-                }).catch(() => {});
+                const syncTask = (!pjax || !backendUser)
+                    ? api.syncAuth().then(authState => {
+                        if (mySeq !== hydrateSeq) return;
+                        backendUser = authState.user || null;
+                        applyBackendIdentity(backendUser);
+                    }).catch(err => {
+                        if (mySeq !== hydrateSeq) return;
+                        console.warn('[SmartLocker] syncAuth failed:', err);
+                        if (err?.status !== 401) {
+                            updateBanner('Không đồng bộ được quyền tài khoản: ' + (err?.message || 'Lỗi máy chủ'), 'offline');
+                        }
+                    })
+                    : Promise.resolve().then(() => applyBackendIdentity(backendUser));
 
                 if (isDataPage) {
                     const lockersTask = api.getLockers().then(res => {
+                        if (mySeq !== hydrateSeq) return;
                         applyPageData(page, res);
                     }).catch(err => {
+                        if (mySeq !== hydrateSeq) return;
                         document.body.classList.remove('data-loading');
+                        console.warn('[SmartLocker] getLockers failed:', err);
                         if (err.code === 'MISSING_SERVICE_KEY') {
                             updateBanner('Chưa kết nối cơ sở dữ liệu máy chủ (.env)', 'mock');
+                        } else if (err?.status !== 401) {
+                            updateBanner('Chưa đồng bộ được dữ liệu tủ: ' + (err?.message || 'Lỗi kết nối'), 'offline');
                         }
                     });
                     await Promise.all([syncTask, lockersTask]);
+                    if (mySeq !== hydrateSeq) return;
                     let pollingLockers = false;
-                    setInterval(async () => {
-                        if (pollingLockers || document.hidden) return;
+                    lockersPollTimer = setInterval(async () => {
+                        if (pollingLockers || document.hidden || mySeq !== hydrateSeq) return;
                         pollingLockers = true;
                         try {
                             const refreshed = await api.getLockers();
+                            if (mySeq !== hydrateSeq) return;
                             applyPageData(page, refreshed);
                         } catch (_) {}
                         finally {
@@ -1081,6 +1282,7 @@ window.SmartLockerAPI = (() => {
                     }, 1000);
                 } else {
                     await syncTask;
+                    if (mySeq !== hydrateSeq) return;
                 }
             } else {
                 document.body.classList.remove('data-loading');
@@ -1089,6 +1291,7 @@ window.SmartLockerAPI = (() => {
             document.body.classList.remove('data-loading');
         }
 
+        if (mySeq !== hydrateSeq) return;
         if (page === 'members' && backendUser?.role === 'ADMIN' && !document.body.dataset.membersWired) {
             document.body.dataset.membersWired = '1';
             wireMembersPage();
@@ -1099,6 +1302,169 @@ window.SmartLockerAPI = (() => {
         }
     }
 
-    document.addEventListener('DOMContentLoaded', hydratePage);
+    const APP_SHELL_PAGES = new Set(['dashboard.php', 'lockers.php', 'history.php', 'admin.php', 'members.php', 'settings.php']);
+    let pjaxInFlight = null;
+
+    function isPjaxEligibleUrl(href) {
+        try {
+            const url = new URL(href, location.href);
+            if (url.origin !== location.origin) return null;
+            const file = url.pathname.split('/').pop() || '';
+            if (!APP_SHELL_PAGES.has(file)) return null;
+            return url;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function updateSidebarAndTopbarForPage(nextDoc, url) {
+        const nextFile = url.pathname.split('/').pop() || 'dashboard.php';
+        document.querySelectorAll('#app-sidebar nav.app-nav a[href]').forEach(link => {
+            const linkFile = new URL(link.getAttribute('href'), location.href).pathname.split('/').pop();
+            const isActive = linkFile === nextFile;
+            link.classList.toggle('active', isActive);
+            if (isActive) link.setAttribute('aria-current', 'page');
+            else link.removeAttribute('aria-current');
+        });
+        const nextCrumb = nextDoc.querySelector('.app-topbar .topbar-left strong')?.textContent;
+        const curCrumb = document.querySelector('.app-topbar .topbar-left strong');
+        if (curCrumb && nextCrumb) curCrumb.textContent = nextCrumb;
+        document.body.classList.remove('sidebar-open');
+    }
+
+    async function navigatePartial(targetHref, { pushState = true } = {}) {
+        const url = isPjaxEligibleUrl(targetHref);
+        if (!url || typeof DOMParser === 'undefined') {
+            location.assign(targetHref);
+            return;
+        }
+        if (url.href === location.href && pushState) return;
+
+        const main = document.getElementById('main-content');
+        if (!main || !document.body.classList.contains('app-body')) {
+            location.assign(url.href);
+            return;
+        }
+
+        if (pjaxInFlight) pjaxInFlight.abort();
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        pjaxInFlight = ctrl;
+        main.style.opacity = '0.72';
+        main.style.transition = 'opacity 120ms ease';
+
+        try {
+            const res = await fetch(url.href, {
+                headers: { 'X-Requested-With': 'SmartLockerPJAX' },
+                signal: ctrl?.signal,
+            });
+            if (!res.ok || res.redirected && !isPjaxEligibleUrl(res.url)) {
+                location.assign(url.href);
+                return;
+            }
+            const html = await res.text();
+            const nextDoc = new DOMParser().parseFromString(html, 'text/html');
+            const nextMain = nextDoc.getElementById('main-content');
+            if (!nextMain || !nextDoc.body?.classList?.contains('app-body')) {
+                location.assign(url.href);
+                return;
+            }
+
+            if (document.body.dataset.activePage === 'admin') {
+                window.SmartLockerAdmin?.unmount?.();
+            }
+
+            const existingBanner = main.querySelector('.environment-note');
+            const fragment = document.createDocumentFragment();
+            if (existingBanner) fragment.appendChild(existingBanner);
+            [...nextMain.children].forEach(node => {
+                if (node.tagName === 'SCRIPT' || node.classList?.contains('environment-note')) return;
+                fragment.appendChild(document.importNode(node, true));
+            });
+
+            main.replaceChildren(fragment);
+            document.title = nextDoc.title || document.title;
+            const nextPage = nextDoc.body.dataset.activePage || '';
+            document.body.dataset.activePage = nextPage;
+            updateSidebarAndTopbarForPage(nextDoc, url);
+
+            if (pushState && typeof history !== 'undefined' && history.pushState) {
+                history.pushState({ url: url.href }, '', url.href);
+            }
+            window.scrollTo?.({ top: 0, behavior: 'instant' });
+
+            if (window.__slBackendIdentity) applyBackendIdentity(window.__slBackendIdentity);
+
+            const pageScriptPromises = [];
+            nextDoc.querySelectorAll('script[src]').forEach(s => {
+                const src = s.getAttribute('src') || '';
+                if (src.includes('assets/js/locker.js') && typeof window.selectLocker !== 'function') {
+                    pageScriptPromises.push(loadScriptOnce(src));
+                } else if (src.includes('assets/js/admin.js') && !window.SmartLockerAdmin) {
+                    pageScriptPromises.push(loadScriptOnce(src));
+                }
+            });
+            if (pageScriptPromises.length) await Promise.all(pageScriptPromises);
+
+            if (nextPage === 'admin') {
+                window.SmartLockerAdmin?.mount?.();
+            }
+            await hydratePage({ pjax: true });
+        } catch (err) {
+            if (err?.name === 'AbortError') return;
+            location.assign(url.href);
+        } finally {
+            if (pjaxInFlight === ctrl) pjaxInFlight = null;
+            main.style.opacity = '';
+        }
+    }
+
+    function initPjaxNavigation() {
+        if (!document.body?.classList?.contains('app-body') || typeof document.addEventListener !== 'function') return;
+        if (typeof history !== 'undefined' && history.replaceState) {
+            history.replaceState({ url: location.href }, '', location.href);
+        }
+
+        document.addEventListener('click', event => {
+            if (event.defaultPrevented || event.button !== 0) return;
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            const link = event.target?.closest?.('a[href]');
+            if (!link || link.hasAttribute('download') || link.hasAttribute('data-no-pjax')) return;
+            const target = (link.getAttribute('target') || '').toLowerCase();
+            if (target && target !== '_self') return;
+            const url = isPjaxEligibleUrl(link.getAttribute('href'));
+            if (!url) return;
+            event.preventDefault();
+            navigatePartial(url.href, { pushState: true });
+        });
+
+        document.addEventListener('submit', event => {
+            const form = event.target;
+            if (!form?.matches?.('form.filter-bar')) return;
+            const method = (form.getAttribute('method') || 'get').toLowerCase();
+            if (method !== 'get') return;
+            const actionUrl = isPjaxEligibleUrl(form.getAttribute('action') || location.href);
+            if (!actionUrl) return;
+            event.preventDefault();
+            const params = new URLSearchParams(new FormData(form));
+            actionUrl.search = params.toString();
+            navigatePartial(actionUrl.href, { pushState: true });
+        });
+
+        if (typeof window.addEventListener === 'function') {
+            window.addEventListener('popstate', event => {
+                const targetHref = event.state?.url || location.href;
+                if (isPjaxEligibleUrl(targetHref)) {
+                    navigatePartial(targetHref, { pushState: false });
+                } else {
+                    location.reload();
+                }
+            });
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        initPjaxNavigation();
+        hydratePage();
+    });
     return Object.freeze(api);
 })();

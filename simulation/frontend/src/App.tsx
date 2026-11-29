@@ -6,17 +6,21 @@ import {
   DoorOpen,
   Fan,
   Flame,
-  GlassWater,
-  KeyRound,
   Lock,
   Package,
   Radio,
   Snowflake,
   Thermometer,
 } from "lucide-react";
-import type { Mode } from "../../shared/types";
+import type { LockerStatus, Mode } from "../../shared/types";
 import LockerScene from "./scenes/LockerScene";
 import { request, useLocker } from "./hooks/useLocker";
+
+function formatWeight(kg?: number): string {
+  const val = Number(kg ?? 0);
+  if (!Number.isFinite(val) || val <= 0) return "0g";
+  return val >= 1 ? `${val.toFixed(2)} kg` : `${Math.round(val * 1000)}g`;
+}
 
 export default function App() {
   const { state, events, connected } = useLocker();
@@ -31,9 +35,6 @@ export default function App() {
   const [target, setTarget] = useState(25);
   const [code, setCode] = useState("");
   const [screenFeedback, setScreenFeedback] = useState("Nhập OTP đã được cấp");
-  const [issued, setIssued] = useState<{ code: string; expiresAt: number } | null>(
-    null,
-  );
   const [message, setMessage] = useState("Chọn một ngăn trên dàn tủ 3×3 để điều khiển.");
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -48,7 +49,6 @@ export default function App() {
 
   useEffect(() => {
     setCode("");
-    setIssued(null);
     if (locker) {
       setMode(locker.mode);
       setTarget(locker.target);
@@ -56,8 +56,11 @@ export default function App() {
   }, [selected]);
 
   useEffect(() => {
-    if (locker && !locker.otp.active) setIssued(null);
-  }, [locker?.otp.active]);
+    if (locker) {
+      setMode(locker.mode);
+      setTarget(locker.target);
+    }
+  }, [locker?.mode, locker?.target]);
 
   useEffect(() => {
     if (locker && !locker.doorOpen && openedOnScreen.current === locker.id) {
@@ -67,10 +70,6 @@ export default function App() {
   }, [locker?.doorOpen, locker?.id]);
 
   const offset = (state?.serverTime ?? now) - now;
-  const remaining = Math.max(
-    0,
-    Math.ceil(((issued?.expiresAt ?? 0) - now - offset) / 1000),
-  );
   const blocked = Math.max(
     0,
     Math.ceil(((locker?.otp.blockedUntil ?? 0) - now - offset) / 1000),
@@ -106,7 +105,6 @@ export default function App() {
     await act(async () => {
       await post("otp/verify", { code });
       setCode("");
-      setIssued(null);
       openedOnScreen.current = selected;
       setScreenFeedback("OTP hợp lệ");
       setMessage(`Tủ ${selected}: OTP hợp lệ, cửa đã mở.`);
@@ -122,20 +120,17 @@ export default function App() {
   async function updateParcel() {
     if (!locker?.doorOpen) return;
     if (locker.parcel === "EMPTY") {
-      const result = await post<{
-        pickupOtp?: { code: string; expiresAt: number };
-      }>("parcel", { parcel: "LOADED" });
-      if (result.pickupOtp) setIssued(result.pickupOtp);
-      setMessage(
-        result.pickupOtp
-          ? `Tủ ${selected}: đã đặt hàng. OTP nhận hàng hiện trên bảng điều khiển.`
-          : `Tủ ${selected}: đã đặt hàng và đồng bộ trạng thái về Backend.`,
-      );
+      const result = await post<
+        LockerStatus & { pickupOtp?: { code: string; expiresAt: number } }
+      >("parcel", { parcel: "LOADED" });
+      const itemDesc = result.itemLabel
+        ? `${result.itemLabel} (${formatWeight(result.weightKg)})`
+        : "kiện hàng";
+      setMessage(`Tủ ${selected}: đã đặt ${itemDesc} và đồng bộ LED Wokwi.`);
     } else {
       await post("parcel", { parcel: "EMPTY" });
       await post("door/close", {});
       setKioskSelected(null);
-      setIssued(null);
       setMessage(`Tủ ${selected}: đã lấy hàng và đóng cửa.`);
     }
   }
@@ -184,7 +179,7 @@ export default function App() {
       <section className="summary" aria-label="Tổng quan">
         <div>
           <span>Tổng ngăn tủ</span>
-          <strong>09</strong>
+          <strong>{String(state?.lockers.length ?? 12).padStart(2, "0")}</strong>
         </div>
         <div>
           <span>Đang chứa hàng</span>
@@ -293,7 +288,11 @@ export default function App() {
               <div>
                 <Package size={18} />
                 <span>Hàng hóa</span>
-                <b>{locker?.parcel === "LOADED" ? "Có hàng" : "Trống"}</b>
+                <b>
+                  {locker?.parcel === "LOADED"
+                    ? `${locker.itemLabel || "Có hàng"}${locker.weightKg ? ` (${formatWeight(locker.weightKg)})` : ""}`
+                    : "Trống (0g)"}
+                </b>
               </div>
               <div>
                 <Fan size={18} />
@@ -310,7 +309,7 @@ export default function App() {
             <div className="door-demo-actions">
               <button
                 type="button"
-                className="secondary"
+                className="door-btn-open"
                 disabled={busy || !connected || Boolean(locker?.doorOpen)}
                 onClick={() =>
                   void act(async () => {
@@ -323,7 +322,7 @@ export default function App() {
               </button>
               <button
                 type="button"
-                className="secondary"
+                className="door-btn-close"
                 disabled={busy || !connected || !locker?.doorOpen}
                 onClick={() =>
                   void act(async () => {
@@ -451,90 +450,45 @@ export default function App() {
             </button>
           </section>
 
-          <section className="card form-card">
-            <div className="subhead">
-              <KeyRound size={19} />
-              <h3>Màn hình cảm ứng · OTP</h3>
-            </div>
-            <p className="touch-hint">
-              Nhập mã OTP đã tạo từ form Web (hoặc tạo OTP test nhanh bên dưới)
-              trên màn hình 3D để mở cửa Tủ {selected}.
-            </p>
-            <button
-              className="secondary"
-              disabled={busy || !connected || blocked > 0}
-              onClick={() =>
-                void act(async () => {
-                  const otp = await post<{ code: string; expiresAt: number }>(
-                    "otp/generate",
-                    {},
-                  );
-                  setIssued(otp);
-                  setMessage(`Tủ ${selected}: đã tạo OTP 5 phút.`);
-                })
-              }
-            >
-              Tạo OTP test nhanh cho Tủ {selected}
-            </button>
-            <div className="code-display">
-              {issued && remaining > 0 ? (
-                <>
-                  <span>
-                    OTP test · còn {Math.floor(remaining / 60)}:
-                    {String(remaining % 60).padStart(2, "0")}
-                  </span>
-                  <strong>{issued.code}</strong>
-                </>
-              ) : (
-                <span>
-                  {locker?.backendStatus === "WAITING_DROP"
-                    ? "Đang chờ Shipper nhập OTP từ Web"
-                    : locker?.backendStatus === "OCCUPIED"
-                      ? "Đang giữ hàng · Chờ OTP nhận"
-                      : "Chưa có OTP test"}
-                </span>
-              )}
-            </div>
-            <p className="help">
-              {blocked
-                ? `Tạm khóa xác thực, còn ${blocked} giây`
-                : `Còn ${locker?.otp.attemptsRemaining ?? 5} lần thử · bấm màn hình 3D để nhập`}
-            </p>
-            {locker?.doorOpen && (
-              <p className="help">
-                Cửa tự đóng sau {secondsToClose} giây nếu chưa đóng thủ công.
-              </p>
-            )}
-          </section>
-
           <section className="card form-card vending-card">
             <div className="subhead">
-              <GlassWater size={19} />
+              <i className="fa-solid fa-utensils" aria-hidden="true" />
               <h3>Quầy nước &amp; đồ ăn vặt</h3>
             </div>
             <div className="vending-grid">
-              {state?.vending.map((item) => (
-                <button
-                  key={item.id}
-                  disabled={busy || !connected || item.stock === 0}
-                  onClick={() =>
-                    void act(async () => {
-                      await request("vending/dispense", { id: item.id });
-                      setMessage(`Quầy shipper: đã lấy ${item.name}.`);
-                    })
-                  }
-                >
-                  <span
-                    className={
-                      item.kind === "DRINK" ? "drink-icon" : "snack-icon"
+              {state?.vending.map((item) => {
+                const iconMap: Record<string, string> = {
+                  water: "fa-bottle-water",
+                  tea: "fa-mug-hot",
+                  cookie: "fa-cookie-bite",
+                  bar: "fa-wheat-awn",
+                };
+                const iconClass =
+                  iconMap[item.id] ??
+                  (item.kind === "DRINK" ? "fa-glass-water" : "fa-burger");
+                return (
+                  <button
+                    key={item.id}
+                    disabled={busy || !connected || item.stock === 0}
+                    onClick={() =>
+                      void act(async () => {
+                        await request("vending/dispense", { id: item.id });
+                        setMessage(`Quầy shipper: đã lấy ${item.name}.`);
+                      })
                     }
                   >
-                    {item.kind === "DRINK" ? "🥤" : "🍪"}
-                  </span>
-                  <b>{item.name}</b>
-                  <small>{item.stock ? `Còn ${item.stock}` : "Hết hàng"}</small>
-                </button>
-              ))}
+                    <span
+                      className={
+                        item.kind === "DRINK" ? "drink-icon" : "snack-icon"
+                      }
+                    >
+                      <i className={`fa-solid ${iconClass}`} aria-hidden="true" />
+                    </span>
+                    <b>{item.name}</b>
+                    <small>{item.stock ? `Còn ${item.stock}` : "Hết hàng"}</small>
+                  </button>
+                );
+              })}
             </div>
           </section>
         </aside>
@@ -547,7 +501,6 @@ export default function App() {
       <section className="card events">
         <div className="section-head">
           <div>
-            <p className="overline">DÒNG SỰ KIỆN</p>
             <h2>Nhật ký mô phỏng &amp; đồng bộ Wokwi</h2>
           </div>
           <CircleHelp size={18} />

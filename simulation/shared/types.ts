@@ -1,5 +1,6 @@
 export type Mode = "COOL" | "HEAT" | "OFF";
 export type Parcel = "EMPTY" | "LOADED";
+export type ItemCategory = "FOOD" | "DRINK" | "PARCEL";
 
 export interface LockerEvent {
   id: number;
@@ -21,7 +22,7 @@ export interface LockerStatus {
   slot: number;
   lockerType: "THERMAL" | "COOL" | "NORMAL";
   backendStatus: string;
-  nodeId: 1 | 2 | 3;
+  nodeId: 1 | 2 | 3 | 4;
   gpio: GpioPinMap;
   row: number;
   column: number;
@@ -36,6 +37,9 @@ export interface LockerStatus {
   autoCloseAt: number | null;
   locked: boolean;
   parcel: Parcel;
+  itemCategory?: ItemCategory | null;
+  itemLabel?: string | null;
+  weightKg?: number;
   otp: {
     active: boolean;
     expiresAt: number | null;

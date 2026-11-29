@@ -10,8 +10,8 @@ import {
   keys,
 } from "../../frontend/src/scenes/touchscreen.js";
 
-test("screen texture and touch use the same 9 cell rectangles", () => {
-  for (let i = 0; i < 9; i++) {
+test("screen texture and touch use the same 12 cell rectangles", () => {
+  for (let i = 0; i < 12; i++) {
     const r = gridRect(i);
     const x = r.x + r.w / 2,
       y = r.y + r.h / 2;

@@ -19,6 +19,9 @@ $body = getRequestJson();
 $lockerId = (int) ($body['locker_id'] ?? 0);
 $category = strtoupper(trim((string) ($body['category'] ?? 'PARCEL')));
 $recipientEmail = trim((string) ($body['recipient_email'] ?? ''));
+if ($recipientEmail === '') {
+    $recipientEmail = (string) ($user['email'] ?? 'nhan-bang-otp@smartlocker.local');
+}
 $targetTemp = isset($body['target_temp']) ? (float) $body['target_temp'] : 25.0;
 
 // Hỗ trợ tùy chỉnh thời hạn OTP (mặc định 24 giờ; cho phép đặt theo phút để demo ca EXPIRED trước hội đồng)

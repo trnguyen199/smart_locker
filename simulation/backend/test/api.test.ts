@@ -4,7 +4,7 @@ import { io } from "socket.io-client";
 import { createLockerServer } from "../src/app.js";
 
 test(
-  "9 independent lockers (3x3), kiosk vending and realtime state",
+  "12 independent lockers (4x3), kiosk vending and realtime state",
   { timeout: 15000 },
   async () => {
     const server = createLockerServer({ enablePhpBridge: false });
@@ -32,14 +32,14 @@ test(
         return { status: r.status, data: await r.json() };
       }
       const initial = await get("/api/status");
-      assert.equal(initial.lockers.length, 9);
-      assert.equal(initial.rows, 3);
+      assert.equal(initial.lockers.length, 12);
+      assert.equal(initial.rows, 4);
       assert.equal(initial.columns, 3);
       assert.deepEqual(
         initial.lockers
           .map((l: any) => l.id)
-          .filter((id: string) => ["01", "09"].includes(id)),
-        ["01", "09"],
+          .filter((id: string) => ["01", "12"].includes(id)),
+        ["01", "12"],
       );
       const otp = await post("/api/lockers/03/otp/generate", {});
       assert.match(otp.data.code, /^\d{6}$/);
@@ -234,6 +234,50 @@ test("door auto closes after deadline, manual close cancels pending timer", asyn
     status = await (await fetch(`${base}/api/status`)).json();
     assert.equal(status.lockers[0].doorOpen, false);
     assert.equal(status.lockers[0].autoCloseAt, null);
+  } finally {
+    await server.close();
+  }
+});
+
+test("taking parcel out turns off cooling/heating, fan and resets target to standby 25C", async () => {
+  const server = createLockerServer({ enablePhpBridge: false });
+  await new Promise<void>((r) => server.http.listen(0, "127.0.0.1", r));
+  const address = server.http.address();
+  assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  const post = async (path: string, body = {}) => {
+    const response = await fetch(base + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  try {
+    const p = "/api/lockers/01";
+    await post(`${p}/temperature`, { mode: "COOL", target: 6 });
+    const dropOtp = await post(`${p}/otp/generate`);
+    await post(`${p}/otp/verify`, { code: dropOtp.code });
+    const loaded = await post(`${p}/parcel`, { parcel: "LOADED" });
+    assert.equal(loaded.mode, "COOL");
+    assert.equal(loaded.target, 6);
+    assert.equal(loaded.fan, true);
+    await post(`${p}/door/close`);
+
+    await post(`${p}/otp/verify`, { code: loaded.pickupOtp.code });
+    const pickedUp = await post(`${p}/parcel`, { parcel: "EMPTY" });
+    assert.equal(pickedUp.parcel, "EMPTY");
+    assert.equal(pickedUp.mode, "OFF");
+    assert.equal(pickedUp.target, 25);
+    assert.equal(pickedUp.fan, false);
+    assert.equal(pickedUp.power, 0);
+
+    const closed = await post(`${p}/door/close`);
+    assert.equal(closed.locked, true);
+    assert.equal(closed.mode, "OFF");
+    assert.equal(closed.target, 25);
+    assert.equal(closed.fan, false);
   } finally {
     await server.close();
   }

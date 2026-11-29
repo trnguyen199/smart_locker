@@ -87,13 +87,13 @@ function renderScreen(canvas: HTMLCanvasElement, props: Props) {
   ctx.strokeStyle = "#598c9e";
   ctx.lineWidth = 5;
   ctx.strokeRect(6, 6, SCREEN_W - 12, SCREEN_H - 12);
-  label(ctx, "SMART LOCKER · 9 NGĂN", 40, 63, 24, "#f2fbff", "left");
+  label(ctx, "SMART LOCKER · 12 NGĂN", 40, 63, 24, "#f2fbff", "left");
   label(ctx, "● TRỰC TUYẾN", 560, 63, 16, "#80dec3", "right");
 
   const locker = props.lockers.find((l) => l.id === props.selected);
   if (!props.kioskSelected) {
-    label(ctx, "CHỌN NGĂN NHẬP OTP MỞ CỬA", 300, 133, 22, "#a3e7f2");
-    props.lockers.slice(0, 9).forEach((l, i) => {
+    label(ctx, "CHỌN NGĂN NHẬP OTP MỞ CỬA", 300, 125, 22, "#a3e7f2");
+    props.lockers.slice(0, 12).forEach((l, i) => {
       const available = !l.doorOpen;
       const isOccupied = l.parcel === "LOADED" || l.backendStatus === "OCCUPIED";
       const isWaiting = l.backendStatus === "WAITING_DROP";
@@ -113,25 +113,25 @@ function renderScreen(canvas: HTMLCanvasElement, props: Props) {
             ? "#60d7f6"
             : "#5e93ab";
       box(ctx, r, fill, border);
-      label(ctx, `TỦ ${l.id}`, r.x + r.w / 2, r.y + 38, 26, "#f1fbfe");
+      label(ctx, `TỦ ${l.id}`, r.x + r.w / 2, r.y + 29, 23, "#f1fbfe");
       label(
         ctx,
         `${l.temperature.toFixed(1)}°C`,
         r.x + r.w / 2,
-        r.y + 71,
-        16,
+        r.y + 56,
+        15,
         "#bde7f5",
       );
       label(
         ctx,
         l.doorOpen ? "ĐANG MỞ" : isOccupied ? "CÓ HÀNG" : isWaiting ? "CHỜ GỬI" : "TRỐNG",
         r.x + r.w / 2,
-        r.y + 98,
-        14,
+        r.y + 80,
+        13,
         isOccupied ? "#ffd9aa" : "#80dec3",
       );
     });
-    label(ctx, "CHẠM Ô TỦ ĐỂ NHẬP OTP · * XÓA · # MỞ CỬA", 300, 634, 16, "#accbd5");
+    label(ctx, "CHẠM Ô TỦ ĐỂ NHẬP OTP · * XÓA · # MỞ CỬA", 300, 638, 16, "#accbd5");
     return;
   }
 

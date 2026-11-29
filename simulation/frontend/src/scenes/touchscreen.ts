@@ -24,12 +24,12 @@ export const keys = [
   "#",
 ];
 
-// 3 hàng × 3 cột = 9 ngăn tủ (Tủ 01..09)
+// 4 hàng × 3 cột = 12 ngăn tủ (Tủ 01..12)
 export const gridRect = (i: number): Rect => ({
   x: 46 + (i % 3) * 176,
-  y: 185 + Math.floor(i / 3) * 135,
+  y: 162 + Math.floor(i / 3) * 112,
   w: 156,
-  h: 118,
+  h: 98,
 });
 
 export const keyRect = (i: number): Rect => ({
@@ -57,7 +57,7 @@ export function screenHit(
   screen: "grid" | "otp" | "open",
 ): ScreenAction | null {
   if (screen === "grid") {
-    for (let i = 0; i < 9; i++)
+    for (let i = 0; i < 12; i++)
       if (contains(gridRect(i), x, y)) return { type: "select", index: i };
     return null;
   }

@@ -76,6 +76,10 @@ switch ($action) {
         require __DIR__ . '/api/create_booking.php';
         break;
 
+    case 'cancel_booking':
+        require __DIR__ . '/api/cancel_booking.php';
+        break;
+
     case 'verify_otp':
         require __DIR__ . '/api/verify_otp.php';
         break;

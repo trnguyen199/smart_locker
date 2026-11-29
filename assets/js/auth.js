@@ -37,8 +37,9 @@ window.SmartLockerAuth = (() => {
     const HINT_KEY = 'smart_locker_session_hint';
     function saveSessionHint(payload) {
         try {
-            if (typeof localStorage === 'undefined') return;
             if (!payload) {
+                try { if (typeof window !== 'undefined') window.__slBackendIdentity = null; } catch (_) {}
+                if (typeof localStorage === 'undefined') return;
                 localStorage.removeItem(HINT_KEY);
                 localStorage.removeItem('smart_locker_admin_email');
                 try {
@@ -46,9 +47,21 @@ window.SmartLockerAuth = (() => {
                     sessionStorage.removeItem('smart_locker_cache_v1');
                 } catch (_) {}
             } else {
+                if (typeof localStorage === 'undefined') return;
                 const prev = JSON.parse(localStorage.getItem(HINT_KEY) || 'null');
+                const sameEmail = Boolean(prev?.email && payload?.email && String(prev.email).toLowerCase() === String(payload.email).toLowerCase());
+                if (!sameEmail && payload?.email) {
+                    const adminEmail = localStorage.getItem('smart_locker_admin_email') || '';
+                    if (adminEmail && adminEmail !== String(payload.email).toLowerCase()) {
+                        localStorage.removeItem('smart_locker_admin_email');
+                    }
+                    try {
+                        sessionStorage.removeItem('smart_locker_auth_cache_v1');
+                        sessionStorage.removeItem('smart_locker_cache_v1');
+                    } catch (_) {}
+                }
                 const merged = {
-                    ...(prev && typeof prev === 'object' ? prev : {}),
+                    ...(sameEmail && prev && typeof prev === 'object' ? prev : {}),
                     ...payload,
                 };
                 if (payload.accountType === 'company') merged.hasLockerAccess = true;
@@ -62,6 +75,23 @@ window.SmartLockerAuth = (() => {
             return localStorage.getItem('smart_locker_admin_email') === String(user.email).toLowerCase();
         } catch (_) { return false; }
     }
+    function getBackendIdentityOverride(user) {
+        if (!user?.email) return null;
+        const email = String(user.email).toLowerCase();
+        try {
+            if (typeof window !== 'undefined' && window.__slBackendIdentity && String(window.__slBackendIdentity.email || '').toLowerCase() === email) {
+                return window.__slBackendIdentity;
+            }
+            if (typeof sessionStorage !== 'undefined') {
+                const raw = sessionStorage.getItem('smart_locker_auth_cache_v1');
+                const parsed = raw ? JSON.parse(raw) : null;
+                if (parsed?.user && String(parsed.user.email || '').toLowerCase() === email) {
+                    return parsed.user;
+                }
+            }
+        } catch (_) {}
+        return null;
+    }
     function resolveAccountType(user) {
         const metadata = user?.user_metadata || {};
         if (metadata.account_type === 'company' || metadata.account_type === 'user') return metadata.account_type;
@@ -72,16 +102,35 @@ window.SmartLockerAuth = (() => {
         const fullName = typeof metadata.full_name === 'string' ? metadata.full_name : '';
         const fallbackName = typeof metadata.name === 'string' ? metadata.name : '';
         const name = fullName.trim() || fallbackName.trim() || user?.email?.split('@')[0] || 'Bạn';
+        const backend = user ? getBackendIdentityOverride(user) : null;
         const resolvedType = user ? resolveAccountType(user) : 'user';
-        const accountType = (user && (resolvedType === 'company' || isConfirmedBackendAdmin(user))) ? 'company' : resolvedType;
+        const accountType = backend
+            ? (backend.role === 'ADMIN' ? 'company' : 'user')
+            : ((user && (resolvedType === 'company' || isConfirmedBackendAdmin(user))) ? 'company' : resolvedType);
         const isCompany = Boolean(user && accountType === 'company');
-        const company = typeof metadata.company_name === 'string' ? metadata.company_name.trim() : '';
+        const company = (backend && typeof backend.company_name === 'string' && backend.company_name.trim())
+            ? backend.company_name.trim()
+            : (typeof metadata.company_name === 'string' ? metadata.company_name.trim() : '');
+        const hasAccess = backend ? Boolean(backend.has_locker_access ?? isCompany) : isCompany;
         const companyDisplay = company || (isCompany ? 'Không gian doanh nghiệp' : 'Chưa liên kết công ty');
         const workspaceLabel = isCompany ? companyDisplay : 'Không gian người dùng';
-        const workspaceRole = isCompany ? 'Không gian doanh nghiệp · Quản trị' : (company ? 'Thành viên · ' + company : 'Tài khoản cá nhân');
+        const workspaceRole = backend
+            ? (isCompany
+                ? 'Quản trị viên doanh nghiệp'
+                : (hasAccess
+                    ? (backend.role === 'SHIPPER' ? `Shipper · ${company || 'Doanh nghiệp'}` : `Thành viên · ${company || 'Doanh nghiệp'}`)
+                    : 'Chưa được mời vào công ty'))
+            : (isCompany ? 'Không gian doanh nghiệp · Quản trị' : (company ? 'Thành viên · ' + company : 'Tài khoản cá nhân'));
         const words = name.trim().split(/\s+/u);
         const initials = ((words[0]?.[0] || 'S') + (words.length > 1 ? words.at(-1)[0] : '')).toUpperCase();
-        saveSessionHint(user ? { name, email: user.email || '', initials, accountType, company } : null);
+        saveSessionHint(user ? {
+            name,
+            email: user.email || '',
+            initials,
+            accountType,
+            company,
+            ...(backend ? { roleLabel: workspaceRole, hasLockerAccess: hasAccess, backendRole: backend.role || 'RECEIVER' } : {}),
+        } : null);
         for (const [selector, text] of [
             ['[data-user-name]', name],
             ['[data-user-email]', user?.email || ''],
@@ -179,6 +228,46 @@ window.SmartLockerAuth = (() => {
         location.replace('login.php');
     }
 
+    async function syncBackendOnAuth(session, fallbackUser) {
+        const token = session?.access_token;
+        const baseUser = fallbackUser || session?.user;
+        if (!token || typeof fetch !== 'function') return;
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 3000) : null;
+        try {
+            const res = await fetch('api/auth.php', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'Authorization': 'Bearer ' + token,
+                },
+                signal: ctrl?.signal,
+            });
+            if (!res.ok) return;
+            const payload = await res.json();
+            const bUser = payload?.user;
+            if (!bUser?.email) return;
+            try { if (typeof window !== 'undefined') window.__slBackendIdentity = bUser; } catch (_) {}
+            try {
+                if (typeof localStorage !== 'undefined') {
+                    if (bUser.role === 'ADMIN') localStorage.setItem('smart_locker_admin_email', String(bUser.email).toLowerCase());
+                    else localStorage.removeItem('smart_locker_admin_email');
+                }
+                if (typeof sessionStorage !== 'undefined') {
+                    sessionStorage.setItem('smart_locker_auth_cache_v1', JSON.stringify({
+                        owner: String(bUser.email).toLowerCase(),
+                        user: bUser,
+                    }));
+                }
+            } catch (_) {}
+            if (baseUser) hydrateUser(baseUser);
+        } catch (_) {
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+    }
+
     setupAuthTabs();
     forms.forEach(form => form.addEventListener('submit', async event => {
         event.preventDefault();
@@ -192,12 +281,15 @@ window.SmartLockerAuth = (() => {
             const email = String(fields.get('email') || '').trim();
             const password = String(fields.get('password') || '');
             if (form.dataset.authForm === 'login') {
+                try { if (typeof window !== 'undefined') window.SmartLockerDemoAuth?.clear?.(); } catch (_) {}
                 const { data, error } = await client.auth.signInWithPassword({ email, password });
                 if (error) throw error;
                 if (!data.session) throw new Error('Chưa tạo được phiên đăng nhập. Vui lòng thử lại.');
                 if (data.user || data.session.user) hydrateUser(data.user || data.session.user);
+                await syncBackendOnAuth(data.session, data.user || data.session.user);
                 location.assign(nextPage());
             } else if (form.dataset.authForm === 'register') {
+                try { if (typeof window !== 'undefined') window.SmartLockerDemoAuth?.clear?.(); } catch (_) {}
                 const rawType = String(fields.get('account_type') || '').trim();
                 const accountType = rawType === 'user' ? 'user' : 'company';
                 const companyName = String(fields.get('company_name') || '').trim();
@@ -211,6 +303,7 @@ window.SmartLockerAuth = (() => {
                 if (error) throw error;
                 if (data.session) {
                     if (data.user || data.session.user) hydrateUser(data.user || data.session.user);
+                    await syncBackendOnAuth(data.session, data.user || data.session.user);
                     location.assign('dashboard.php');
                 }
                 else { message(form, 'Vui lòng kiểm tra email và bấm liên kết xác nhận. Nếu email đã được đăng ký, hãy đăng nhập.', true); form.reset(); }
@@ -228,10 +321,19 @@ window.SmartLockerAuth = (() => {
         } catch (error) { message(form, errorMessage(error)); }
         finally { if (button) { button.disabled = false; button.removeAttribute('aria-busy'); } }
     }));
-    document.querySelectorAll('[data-sign-out]').forEach(button => button.addEventListener('click', async () => {
-        button.disabled = true;
-        try { await signOut(); } catch (error) { showToast(errorMessage(error), true); button.disabled = false; }
-    }));
+    if (typeof document.addEventListener === 'function') {
+        document.addEventListener('click', async event => {
+            const button = event.target?.closest?.('[data-sign-out]');
+            if (!button || button.disabled) return;
+            button.disabled = true;
+            try { await signOut(); } catch (error) { showToast(errorMessage(error), true); button.disabled = false; }
+        });
+    } else {
+        document.querySelectorAll('[data-sign-out]').forEach(button => button.addEventListener('click', async () => {
+            button.disabled = true;
+            try { await signOut(); } catch (error) { showToast(errorMessage(error), true); button.disabled = false; }
+        }));
+    }
 
     const ready = (async () => {
         try {

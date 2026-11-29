@@ -34,7 +34,11 @@ export interface WokwiStatePayload {
   door_open?: boolean;
   door_locked?: boolean;
   current_temp?: number;
+  target_temp?: number;
+  mode?: Mode;
   relay_on?: boolean;
+  has_item?: boolean;
+  weight_kg?: number;
   event?: string;
 }
 
@@ -97,7 +101,7 @@ export class WokwiMqttBridge {
         const msg = JSON.parse(buf.toString("utf8")) as Record<string, unknown>;
         const nodeMatch = topic.match(/\/wokwi\/node_(\d+)\//);
         const nodeId = Number(msg.node_id ?? nodeMatch?.[1] ?? 0);
-        if (nodeId >= 1 && nodeId <= 3) {
+        if (nodeId >= 1 && nodeId <= 4) {
           this.nodeLastSeen.set(nodeId, Date.now());
           this.handlers.onWokwiNodeSeen(nodeId);
         }
@@ -115,8 +119,20 @@ export class WokwiMqttBridge {
               typeof msg.current_temp === "number"
                 ? msg.current_temp
                 : undefined,
+            target_temp:
+              typeof msg.target_temp === "number"
+                ? msg.target_temp
+                : undefined,
+            mode:
+              msg.mode === "COOL" || msg.mode === "HEAT" || msg.mode === "OFF"
+                ? msg.mode
+                : undefined,
             relay_on:
               typeof msg.relay_on === "boolean" ? msg.relay_on : undefined,
+            has_item:
+              typeof msg.has_item === "boolean" ? msg.has_item : undefined,
+            weight_kg:
+              typeof msg.weight_kg === "number" ? msg.weight_kg : undefined,
             event: typeof msg.event === "string" ? msg.event : undefined,
           });
         }
@@ -142,8 +158,11 @@ export class WokwiMqttBridge {
       slot: number;
       door_open: boolean;
       mode: Mode;
+      current_temp?: number;
       target_temp: number;
       relay_on: boolean;
+      has_item?: boolean;
+      weight_kg?: number;
     },
   ): void {
     if (!this.client || !this.connected) return;

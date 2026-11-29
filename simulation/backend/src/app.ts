@@ -12,13 +12,14 @@ import { WokwiMqttBridge } from "./mqttBridge.js";
 import type {
   BankStatus,
   GpioPinMap,
+  ItemCategory,
   LockerEvent,
   LockerStatus,
   Mode,
   Parcel,
 } from "../../shared/types.js";
 
-const ROWS = 3;
+const ROWS = 4;
 const COLUMNS = 3;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 function resolveFromRoot(rel: string): string {
@@ -31,7 +32,7 @@ function resolveFromRoot(rel: string): string {
 const SIM_DIST_DIR = resolveFromRoot("simulation-dist");
 const HARDWARE_DIR = resolveFromRoot("hardware");
 
-const GPIO_BY_SLOT: Record<number, { nodeId: 1 | 2 | 3; lockerType: "THERMAL"; gpio: GpioPinMap }> = {
+const GPIO_BY_SLOT: Record<number, { nodeId: 1 | 2 | 3 | 4; lockerType: "THERMAL"; gpio: GpioPinMap }> = {
   1: { nodeId: 1, lockerType: "THERMAL", gpio: { servo_gpio: 13, door_switch_gpio: 32, ds18b20_gpio: 16, relay_gpio: 26 } },
   2: { nodeId: 1, lockerType: "THERMAL", gpio: { servo_gpio: 14, door_switch_gpio: 33, ds18b20_gpio: 17, relay_gpio: null } },
   3: { nodeId: 1, lockerType: "THERMAL", gpio: { servo_gpio: 27, door_switch_gpio: 25, ds18b20_gpio: 18, relay_gpio: 19 } },
@@ -41,6 +42,9 @@ const GPIO_BY_SLOT: Record<number, { nodeId: 1 | 2 | 3; lockerType: "THERMAL"; g
   7: { nodeId: 3, lockerType: "THERMAL", gpio: { servo_gpio: 13, door_switch_gpio: 32, ds18b20_gpio: 16, relay_gpio: 26 } },
   8: { nodeId: 3, lockerType: "THERMAL", gpio: { servo_gpio: 14, door_switch_gpio: 33, ds18b20_gpio: 17, relay_gpio: null } },
   9: { nodeId: 3, lockerType: "THERMAL", gpio: { servo_gpio: 27, door_switch_gpio: 25, ds18b20_gpio: 18, relay_gpio: 19 } },
+  10: { nodeId: 4, lockerType: "THERMAL", gpio: { servo_gpio: 13, door_switch_gpio: 32, ds18b20_gpio: 16, relay_gpio: 26 } },
+  11: { nodeId: 4, lockerType: "THERMAL", gpio: { servo_gpio: 14, door_switch_gpio: 33, ds18b20_gpio: 17, relay_gpio: null } },
+  12: { nodeId: 4, lockerType: "THERMAL", gpio: { servo_gpio: 27, door_switch_gpio: 25, ds18b20_gpio: 18, relay_gpio: 19 } },
 };
 
 interface Cell {
@@ -48,7 +52,7 @@ interface Cell {
   slot: number;
   lockerType: "THERMAL" | "COOL" | "NORMAL";
   backendStatus: string;
-  nodeId: 1 | 2 | 3;
+  nodeId: 1 | 2 | 3 | 4;
   gpio: GpioPinMap;
   row: number;
   column: number;
@@ -59,10 +63,67 @@ interface Cell {
   doorOpen: boolean;
   autoCloseAt: number | null;
   parcel: Parcel;
+  itemCategory: ItemCategory | null;
+  itemLabel: string | null;
+  weightKg: number;
   lockoutUntil: number | null;
   lastTelemetrySentAt: number;
   localOverrideUntil: number;
   lastWokwiTempAt: number;
+  lastWokwiRawTemp: number | null;
+}
+
+const REALISTIC_ITEMS: Record<
+  ItemCategory,
+  Array<{ label: string; minKg: number; maxKg: number }>
+> = {
+  FOOD: [
+    { label: "Đồ ăn · Cơm hộp Bento", minKg: 0.42, maxKg: 0.72 },
+    { label: "Đồ ăn · Bánh mì & Salad", minKg: 0.28, maxKg: 0.48 },
+    { label: "Đồ ăn · Hộp trái cây tươi", minKg: 0.45, maxKg: 0.95 },
+    { label: "Đồ ăn · Bún / Phở mang về", minKg: 0.55, maxKg: 1.15 },
+  ],
+  DRINK: [
+    { label: "Đồ uống · Trà sữa 500ml", minKg: 0.52, maxKg: 0.64 },
+    { label: "Đồ uống · Cà phê đá 350ml", minKg: 0.36, maxKg: 0.46 },
+    { label: "Đồ uống · Nước suối 500ml", minKg: 0.51, maxKg: 0.55 },
+    { label: "Đồ uống · Nước ép 450ml", minKg: 0.46, maxKg: 0.58 },
+    { label: "Đồ uống · Chai trà 1L", minKg: 1.02, maxKg: 1.12 },
+  ],
+  PARCEL: [
+    { label: "Kiện hàng · Gói phụ kiện nhỏ", minKg: 0.06, maxKg: 0.22 },
+    { label: "Kiện hàng · Túi tài liệu", minKg: 0.12, maxKg: 0.45 },
+    { label: "Kiện hàng · Hộp bưu phẩm", minKg: 0.40, maxKg: 1.35 },
+    { label: "Kiện hàng · Hộp giao hàng lớn", minKg: 0.90, maxKg: 2.50 },
+  ],
+};
+
+function randomWeightKg(minKg: number, maxKg: number): number {
+  const raw = minKg + Math.random() * (maxKg - minKg);
+  return Math.round(raw * 100) / 100;
+}
+
+function pickRealisticItem(
+  cell: Pick<Cell, "mode">,
+  requested?: unknown,
+): { category: ItemCategory; label: string; weightKg: number } {
+  const norm = typeof requested === "string" ? requested.toUpperCase() : "";
+  let category: ItemCategory;
+  if (norm === "FOOD" || norm === "DRINK" || norm === "PARCEL") {
+    category = norm;
+  } else if (cell.mode === "COOL" || cell.mode === "HEAT") {
+    category = Math.random() < 0.5 ? "FOOD" : "DRINK";
+  } else {
+    const pool: ItemCategory[] = ["FOOD", "DRINK", "PARCEL"];
+    category = pool[Math.floor(Math.random() * pool.length)];
+  }
+  const choices = REALISTIC_ITEMS[category];
+  const chosen = choices[Math.floor(Math.random() * choices.length)];
+  return {
+    category,
+    label: chosen.label,
+    weightKg: randomWeightKg(chosen.minKg, chosen.maxKg),
+  };
 }
 
 function deriveModeFromTarget(target: number): Mode {
@@ -142,10 +203,14 @@ export function createLockerServer({
       doorOpen: false,
       autoCloseAt: null,
       parcel: "EMPTY",
+      itemCategory: null,
+      itemLabel: null,
+      weightKg: 0,
       lockoutUntil: null,
       lastTelemetrySentAt: 0,
       localOverrideUntil: 0,
       lastWokwiTempAt: 0,
+      lastWokwiRawTemp: null,
     };
   });
 
@@ -182,6 +247,9 @@ export function createLockerServer({
       autoCloseAt: c.autoCloseAt,
       locked: !c.doorOpen,
       parcel: c.parcel,
+      itemCategory: c.itemCategory,
+      itemLabel: c.itemLabel,
+      weightKg: c.weightKg,
       otp: {
         ...baseOtp,
         blockedUntil: c.lockoutUntil ?? baseOtp.blockedUntil,
@@ -240,8 +308,11 @@ export function createLockerServer({
       slot: c.slot,
       door_open: c.doorOpen,
       mode: c.mode,
+      current_temp: Number(c.model.temperature.toFixed(1)),
       target_temp: c.target,
       relay_on: c.gpio.relay_gpio !== null && c.mode === "COOL" && c.model.temperature > c.target - 0.3,
+      has_item: c.parcel === "LOADED",
+      weight_kg: c.parcel === "LOADED" ? Number(c.weightKg.toFixed(2)) : 0,
     });
   }
 
@@ -260,6 +331,12 @@ export function createLockerServer({
     }
   }
 
+  function powerSaveStandby(c: Cell) {
+    c.mode = "OFF";
+    c.target = 25;
+    c.model.power = 0;
+  }
+
   function closeDoor(c: Cell, automatic = false, syncToPhp = true, syncToWokwi = true) {
     const pending = doorTimers.get(c.id);
     if (pending) clearTimeout(pending);
@@ -268,11 +345,16 @@ export function createLockerServer({
     if (!c.doorOpen) return;
     c.localOverrideUntil = Date.now() + 3500;
     c.doorOpen = false;
-    c.backendStatus = c.parcel === "LOADED" ? "OCCUPIED" : "AVAILABLE";
+    const isAwaitingDrop = c.backendStatus === "WAITING_DROP" && c.parcel === "EMPTY";
+    c.backendStatus = c.parcel === "LOADED" ? "OCCUPIED" : isAwaitingDrop ? "WAITING_DROP" : "AVAILABLE";
+    if (c.parcel === "EMPTY" && !isAwaitingDrop) {
+      powerSaveStandby(c);
+      publish("mode", c);
+    }
     log(
       c,
       "door",
-      `Tủ ${c.id}: ${automatic ? "tự đóng sau 30 giây" : "đóng cửa"}, khóa lại`,
+      `Tủ ${c.id}: ${automatic ? "tự đóng sau 30 giây" : "đóng cửa"}, khóa lại${c.parcel === "EMPTY" && !isAwaitingDrop ? " · tắt thiết bị tiết kiệm điện" : ""}`,
     );
     publish("door", c);
     if (syncToWokwi) pushWokwiCommand(c, "LOCK");
@@ -411,6 +493,7 @@ export function createLockerServer({
     c.mode = v.mode;
     if (v.target !== undefined) c.target = v.target;
     else if (v.mode === "OFF") c.target = 25;
+    c.lastWokwiTempAt = 0;
     log(
       c,
       "mode",
@@ -502,12 +585,31 @@ export function createLockerServer({
     const pickupOtp =
       !php.connected && req.body.parcel === "LOADED" ? c.otp.generate() : null;
     c.parcel = req.body.parcel;
-    log(
-      c,
-      "parcel",
-      `Tủ ${c.id}: ${c.parcel === "LOADED" ? "đã đặt hàng vào ngăn" : "đã lấy hàng ra"}`,
-    );
+    if (c.parcel === "LOADED") {
+      const picked = pickRealisticItem(c, req.body?.category);
+      c.itemCategory = picked.category;
+      c.itemLabel = picked.label;
+      c.weightKg = picked.weightKg;
+      log(
+        c,
+        "parcel",
+        `Tủ ${c.id}: đã đặt ${c.itemLabel} (${c.weightKg.toFixed(2)} kg) vào ngăn`,
+      );
+    } else {
+      c.itemCategory = null;
+      c.itemLabel = null;
+      c.weightKg = 0;
+      if (c.backendStatus !== "WAITING_DROP") {
+        powerSaveStandby(c);
+        publish("mode", c);
+        log(c, "parcel", `Tủ ${c.id}: đã lấy hàng ra — tắt thiết bị điều nhiệt`);
+      } else {
+        log(c, "parcel", `Tủ ${c.id}: đã lấy hàng ra`);
+      }
+    }
+    c.localOverrideUntil = Date.now() + 3500;
     publish("parcel", c);
+    pushWokwiCommand(c, "SYNC");
     if (pickupOtp) {
       log(c, "otp", `Tủ ${c.id}: cấp OTP nhận hàng 5 phút`);
       publish("otp", c);
@@ -516,6 +618,7 @@ export function createLockerServer({
       void php.syncTelemetry({
         locker_id: c.slot,
         current_temp: Number(c.model.temperature.toFixed(1)),
+        ...(c.parcel === "EMPTY" && c.backendStatus !== "WAITING_DROP" ? { target_temp: 25 } : {}),
         humidity: 58,
         pwm_power: Math.round(Math.abs(c.model.power) * 100),
         door_locked: !c.doorOpen,
@@ -575,7 +678,7 @@ export function createLockerServer({
     previous = now;
     const wallNow = Date.now();
     for (const c of cells) {
-      if (wallNow - c.lastWokwiTempAt > 6000) {
+      if (wallNow - c.lastWokwiTempAt > 4_000) {
         c.model.step(c.mode, c.target, dt, c.doorOpen);
       }
     }
@@ -593,6 +696,7 @@ export function createLockerServer({
       const c = cells.find((x) => x.slot === remote.slot || x.id === String(remote.id).padStart(2, "0"));
       if (!c) return;
 
+      const prevStatus = c.backendStatus;
       let changed = false;
       if (c.backendStatus !== remote.status) {
         c.backendStatus = remote.status;
@@ -602,6 +706,16 @@ export function createLockerServer({
       const remoteParcel: Parcel = remote.has_item ? "LOADED" : "EMPTY";
       if (c.parcel !== remoteParcel && !c.doorOpen) {
         c.parcel = remoteParcel;
+        if (remoteParcel === "LOADED" && !c.itemLabel) {
+          const picked = pickRealisticItem(c);
+          c.itemCategory = picked.category;
+          c.itemLabel = picked.label;
+          c.weightKg = picked.weightKg;
+        } else if (remoteParcel === "EMPTY") {
+          c.itemCategory = null;
+          c.itemLabel = null;
+          c.weightKg = 0;
+        }
         changed = true;
       }
 
@@ -621,22 +735,49 @@ export function createLockerServer({
       } else if (cmd === "SET_TEMP" || cmd === "CREATE_ORDER") {
         c.target = remote.target_temp;
         c.mode = deriveModeFromTarget(remote.target_temp);
+        c.lastWokwiTempAt = 0;
         log(c, "mode", `Tủ ${c.id}: đồng bộ ${cmd} (${c.mode} · ${c.target}°C)`);
         publish("mode", c);
         pushWokwiCommand(c, "SET_TEMP");
         await php.sendDoorEvent(c.slot, "ACK_CMD");
+      } else if (cmd === "SHUTOFF") {
+        c.target = 25;
+        c.mode = "OFF";
+        closeDoor(c, false, false);
+        log(c, "mode", `Tủ ${c.id}: đã NGẮT TỦ xử lý sự cố (tắt relay nhiệt)`);
+        publish("status", c);
+        pushWokwiCommand(c, "SET_TEMP");
+        await php.sendDoorEvent(c.slot, "ACK_CMD");
       } else if (cmd === "REMOTE_LOCK") {
         c.parcel = "EMPTY";
-        c.target = remote.target_temp;
-        c.mode = deriveModeFromTarget(remote.target_temp);
-        closeDoor(c, false, false);
+        c.itemCategory = null;
+        c.itemLabel = null;
+        c.weightKg = 0;
+        powerSaveStandby(c);
+        closeDoor(c, false, false, false);
+        publish("mode", c);
         publish("status", c);
+        pushWokwiCommand(c, "SET_TEMP");
         await php.sendDoorEvent(c.slot, "ACK_CMD");
       } else if (Date.now() >= c.localOverrideUntil && !remote.door_locked && !c.doorOpen) {
         openDoor(c, "đồng bộ trạng thái mở cửa từ Web", false);
       } else if (Date.now() >= c.localOverrideUntil && remote.door_locked && c.doorOpen) {
         c.parcel = remoteParcel;
         closeDoor(c, false, false);
+      } else if (prevStatus !== "AVAILABLE" && remote.status === "AVAILABLE") {
+        c.parcel = "EMPTY";
+        c.itemCategory = null;
+        c.itemLabel = null;
+        c.weightKg = 0;
+        powerSaveStandby(c);
+        log(c, "mode", `Tủ ${c.id}: trống hàng — tắt thiết bị tiết kiệm điện`);
+        publish("mode", c);
+        pushWokwiCommand(c, "SET_TEMP");
+        changed = true;
+      } else if (remote.status === "ERROR" && c.mode !== "OFF") {
+        powerSaveStandby(c);
+        pushWokwiCommand(c, "SET_TEMP");
+        changed = true;
       } else if (Math.abs(c.target - remote.target_temp) >= 0.5 && (Date.now() - c.lastTelemetrySentAt > 4000)) {
         c.target = remote.target_temp;
         c.mode = deriveModeFromTarget(remote.target_temp);
@@ -694,18 +835,98 @@ export function createLockerServer({
       onWokwiState: (payload) => {
         const c = cells.find((x) => x.slot === payload.slot);
         if (!c) return;
+        const ev = (payload.event || "").toUpperCase();
         let tempChanged = false;
-        if (payload.event === "BOOT_SYNC") {
+        let targetChanged = false;
+        if (ev === "BOOT_SYNC") {
           pushWokwiCommand(c, "SYNC");
         }
         if (typeof payload.current_temp === "number" && Number.isFinite(payload.current_temp)) {
-          c.lastWokwiTempAt = Date.now();
-          if (Math.abs(c.model.temperature - payload.current_temp) >= 0.2) {
-            c.model.temperature = payload.current_temp;
-            tempChanged = true;
+          const raw = payload.current_temp;
+          const manualDelta =
+            ev === "SENSOR_TEMP" ||
+            (ev === "TELEMETRY" &&
+              c.lastWokwiRawTemp !== null &&
+              Math.abs(raw - c.lastWokwiRawTemp) >= 0.25 &&
+              Math.abs(raw - c.model.temperature) >= 0.3);
+          const firstBootSync = c.lastWokwiRawTemp === null && ev === "BOOT_SYNC";
+          c.lastWokwiRawTemp = raw;
+          if (manualDelta || firstBootSync) {
+            c.lastWokwiTempAt = Date.now();
+            if (Math.abs(c.model.temperature - raw) >= 0.05) {
+              c.model.temperature = raw;
+              tempChanged = true;
+            }
+            if (manualDelta) {
+              log(c, "mode", `[Wokwi DS18B20] Tủ ${c.id}: cảm biến đổi sang ${raw.toFixed(1)}°C`);
+            }
           }
         }
-        if (typeof payload.door_open === "boolean") {
+        if (
+          ev === "TEMP_SET_LOCAL" &&
+          typeof payload.target_temp === "number" &&
+          Number.isFinite(payload.target_temp)
+        ) {
+          const nextTarget = Math.max(2, Math.min(65, Math.round(payload.target_temp * 10) / 10));
+          const nextMode = payload.mode ?? deriveModeFromTarget(nextTarget);
+          if (Math.abs(c.target - nextTarget) >= 0.1 || c.mode !== nextMode) {
+            c.target = nextTarget;
+            c.mode = nextMode;
+            c.localOverrideUntil = Date.now() + 6000;
+            targetChanged = true;
+            log(
+              c,
+              "mode",
+              `[Wokwi] Tủ ${c.id}: chỉnh mục tiêu ${c.mode} · ${c.target.toFixed(1)}°C`,
+            );
+            publish("mode", c);
+          }
+        }
+        const isWeightEvent =
+          ev === "ITEM_PLACED" || ev === "ITEM_REMOVED" || ev === "WEIGHT_UPDATED";
+        if (isWeightEvent) {
+          if (typeof payload.weight_kg === "number" && Number.isFinite(payload.weight_kg)) {
+            c.weightKg = Math.max(0, Math.round(payload.weight_kg * 100) / 100);
+          }
+          if (typeof payload.has_item === "boolean") {
+            const nextParcel: Parcel = payload.has_item ? "LOADED" : "EMPTY";
+            if (c.parcel !== nextParcel) {
+              c.parcel = nextParcel;
+              c.localOverrideUntil = Date.now() + 5000;
+              if (nextParcel === "LOADED") {
+                if (!c.itemLabel) {
+                  const picked = pickRealisticItem(c);
+                  c.itemCategory = picked.category;
+                  c.itemLabel = picked.label;
+                  if (!c.weightKg) c.weightKg = picked.weightKg;
+                }
+                log(
+                  c,
+                  "parcel",
+                  `[Wokwi HX711] Tủ ${c.id}: phát hiện có hàng (${c.weightKg.toFixed(2)} kg)`,
+                );
+              } else {
+                c.itemCategory = null;
+                c.itemLabel = null;
+                c.weightKg = 0;
+                if (c.backendStatus !== "WAITING_DROP") {
+                  powerSaveStandby(c);
+                  targetChanged = true;
+                  publish("mode", c);
+                  pushWokwiCommand(c, "SET_TEMP");
+                  log(c, "parcel", `[Wokwi HX711] Tủ ${c.id}: đã lấy hàng ra — tắt thiết bị điều nhiệt`);
+                } else {
+                  log(c, "parcel", `[Wokwi HX711] Tủ ${c.id}: đã lấy hàng ra`);
+                }
+              }
+              publish("parcel", c);
+            } else {
+              publish("status", c);
+            }
+          }
+        }
+        const isDoorSwitchEvent = ev === "DOOR_OPENED" || ev === "DOOR_CLOSED";
+        if (isDoorSwitchEvent && typeof payload.door_open === "boolean") {
           if (payload.door_open && !c.doorOpen) {
             openDoor(c, `công tắc cửa Wokwi Node ${payload.node_id} mở`, true, false);
           } else if (!payload.door_open && c.doorOpen) {
@@ -717,10 +938,11 @@ export function createLockerServer({
           io.emit("temperature", status());
           io.emit("status", status());
         }
-        if (enablePhpBridge && php.connected) {
+        if (enablePhpBridge && php.connected && (tempChanged || targetChanged || isWeightEvent || isDoorSwitchEvent)) {
           void php.syncTelemetry({
             locker_id: c.slot,
             current_temp: Number(c.model.temperature.toFixed(1)),
+            ...(targetChanged ? { target_temp: c.target } : {}),
             humidity: 58,
             pwm_power: Math.round(Math.abs(c.model.power) * 100),
             door_locked: !c.doorOpen,
@@ -736,12 +958,12 @@ export function createLockerServer({
       const now = Date.now();
       for (const nodeId of online) {
         for (const c of cells) {
-          if (c.nodeId === nodeId && now >= c.localOverrideUntil) {
+          if (c.nodeId === nodeId && now >= c.localOverrideUntil && now - c.lastWokwiTempAt > 4_000) {
             pushWokwiCommand(c, "SYNC");
           }
         }
       }
-    }, 8000);
+    }, 2500);
     wokwiSyncTimer.unref();
   }
 

@@ -32,6 +32,7 @@ $defaultTemp = 25.0;
 $patchRes = supabaseRequest('PATCH', '/rest/v1/lockers?id=eq.' . $lockerId, [
     'status' => 'AVAILABLE',
     'target_temp' => $defaultTemp,
+    'pwm_power' => 0,
     'door_locked' => true,
     'has_item' => false,
     'active_category' => null,

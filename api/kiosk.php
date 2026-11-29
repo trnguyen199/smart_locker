@@ -207,6 +207,7 @@ if ($nextStatus === 'AVAILABLE') {
     $updatePayload['active_shipper_otp'] = null;
     $updatePayload['active_receiver_otp'] = null;
     $updatePayload['target_temp'] = 25.0;
+    $updatePayload['pwm_power'] = 0;
 }
 
 $patch = supabaseRequest('PATCH', '/rest/v1/lockers?id=eq.' . $lockerId, $updatePayload, ['Prefer: return=representation']);
