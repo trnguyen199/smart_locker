@@ -71,6 +71,8 @@ interface Cell {
   localOverrideUntil: number;
   lastWokwiTempAt: number;
   lastWokwiRawTemp: number | null;
+  lastMqttDigest: string;
+  lastMqttSentAt: number;
 }
 
 const REALISTIC_ITEMS: Record<
@@ -211,6 +213,8 @@ export function createLockerServer({
       localOverrideUntil: 0,
       lastWokwiTempAt: 0,
       lastWokwiRawTemp: null,
+      lastMqttDigest: "",
+      lastMqttSentAt: 0,
     };
   });
 
@@ -302,8 +306,8 @@ export function createLockerServer({
     doorTimers.set(c.id, autoClose);
   }
 
-  function pushWokwiCommand(c: Cell, cmd: "SYNC" | "UNLOCK" | "LOCK" | "SET_TEMP") {
-    mqttBridge?.publishSlotCommand(c.nodeId, {
+  function pushWokwiCommand(c: Cell, cmd: "SYNC" | "UNLOCK" | "LOCK" | "SET_TEMP", force = false) {
+    const payload = {
       cmd,
       slot: c.slot,
       door_open: c.doorOpen,
@@ -313,7 +317,15 @@ export function createLockerServer({
       relay_on: c.gpio.relay_gpio !== null && c.mode === "COOL" && c.model.temperature > c.target - 0.3,
       has_item: c.parcel === "LOADED",
       weight_kg: c.parcel === "LOADED" ? Number(c.weightKg.toFixed(2)) : 0,
-    });
+    };
+    const digest = `${payload.door_open}|${payload.mode}|${payload.current_temp}|${payload.target_temp}|${payload.relay_on}|${payload.has_item}|${payload.weight_kg}`;
+    const now = Date.now();
+    if (!force && cmd === "SYNC" && c.lastMqttDigest === digest && now - c.lastMqttSentAt < 10_000) {
+      return;
+    }
+    c.lastMqttDigest = digest;
+    c.lastMqttSentAt = now;
+    mqttBridge?.publishSlotCommand(c.nodeId, payload);
   }
 
   function openDoor(c: Cell, reasonMessage: string, syncToPhp = true, syncToWokwi = true) {
@@ -839,7 +851,7 @@ export function createLockerServer({
         let tempChanged = false;
         let targetChanged = false;
         if (ev === "BOOT_SYNC") {
-          pushWokwiCommand(c, "SYNC");
+          pushWokwiCommand(c, "SYNC", true);
         }
         if (typeof payload.current_temp === "number" && Number.isFinite(payload.current_temp)) {
           const raw = payload.current_temp;

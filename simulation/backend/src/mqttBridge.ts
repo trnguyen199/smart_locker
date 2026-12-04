@@ -63,7 +63,7 @@ export class WokwiMqttBridge {
     this.topicPrefix =
       process.env.MQTT_TOPIC_PREFIX ||
       env.MQTT_TOPIC_PREFIX ||
-      "uth/iot/smartlocker/nhom4_trnguyen199";
+      "uth/iot/smartlocker/nhom4_trnguyen199_live";
   }
 
   start(): void {

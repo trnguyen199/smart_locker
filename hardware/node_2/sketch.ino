@@ -16,7 +16,7 @@ const char* WIFI_SSID   = "Wokwi-GUEST";
 const char* WIFI_PASS   = "";
 const char* MQTT_BROKER = "broker.emqx.io";
 const int   MQTT_PORT   = 1883;
-const char* TOPIC_PREFIX = "uth/iot/smartlocker/nhom4_trnguyen199";
+const char* TOPIC_PREFIX = "uth/iot/smartlocker/nhom4_trnguyen199_live";
 
 struct SlotConfig {
   int slot;

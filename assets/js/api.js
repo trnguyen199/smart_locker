@@ -21,7 +21,7 @@ window.SmartLockerAPI = (() => {
     let mockTimer = null;
     const stateListeners = new Set();
 
-    // [VẤN ĐÁP]: Mã hóa HTML chống lỗ hổng XSS trước khi đưa dữ liệu DB lên giao diện.
+    // Mã hóa HTML chống lỗ hổng XSS trước khi đưa dữ liệu DB lên giao diện.
     function escapeHtml(value) {
         return String(value ?? '')
             .replace(/&/g, '&amp;')

@@ -41,7 +41,7 @@ const char* WIFI_SSID    = "Wokwi-GUEST";
 const char* WIFI_PASS    = "";
 const char* MQTT_BROKER  = "broker.emqx.io";
 const int   MQTT_PORT    = 1883;
-const char* TOPIC_PREFIX = "uth/iot/smartlocker/nhom4_trnguyen199";
+const char* TOPIC_PREFIX = "uth/iot/smartlocker/nhom4_trnguyen199_live";
 
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 Servo lockServo;
@@ -66,8 +66,11 @@ float targetTemp = 25.0;
 float currentWeight = 0.0;
 bool hasItem = false;
 float lastScaleRawWeight = 0.0;
+bool scaleHadLocalWeight = false;
 float lastRawSensorTemp = -999.0;
 unsigned long lastManualTempMs = 0;
+bool pendingCmdAck = false;
+String lastOledKey = "";
 
 // Biến thời gian & chống nhiễu
 int lastRawSwitch = LOW;
@@ -134,6 +137,18 @@ void publishHeartbeat() {
 }
 
 void updateOLED() {
+  char keyBuf[96];
+  snprintf(
+    keyBuf, sizeof(keyBuf),
+    "%d|%.1f|%.1f|%.2f|%d|%s|%d",
+    (doorOpen || unlocked) ? 1 : 0,
+    currentTemp, targetTemp, currentWeight,
+    hasItem ? 1 : 0, slotMode.c_str(), relayState ? 1 : 0
+  );
+  String key(keyBuf);
+  if (key == lastOledKey) return;
+  lastOledKey = key;
+
   display.clearDisplay();
   display.setTextSize(1);
   display.setTextColor(SSD1306_WHITE);
@@ -214,7 +229,7 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   }
 
   updateOLED();
-  publishSlotState("CMD_ACK");
+  pendingCmdAck = true; // Gửi CMD_ACK ở loop() để không ghi đè buffer PubSubClient trong callback
   Serial.printf("[TU 01] CMD=%s | Khoa=%s | Hang=%s (%.2fkg) | Mode=%s %.1fC | Relay=%s\n",
     cmd, unlocked ? "MO" : "KHOA", hasItem ? "CO" : "TRONG", currentWeight,
     slotMode.c_str(), targetTemp, relayState ? "ON" : "OFF");
@@ -275,13 +290,18 @@ void setup() {
   scale.set_scale(HX711_CALIB_FACTOR);
   scale.tare();
 
-  // Khởi tạo cảm biến nhiệt độ DS18B20
+  // Khởi tạo cảm biến nhiệt độ DS18B20 và đọc mẫu đầu tiên trước khi kết nối MQTT
   tempSensor.begin();
   tempSensor.setResolution(9);
   tempSensor.setWaitForConversion(false);
   tempSensor.requestTemperatures();
-  tempConversionPending = true;
-  tempReadyAtMs = millis() + 150;
+  delay(160);
+  float bootTemp = tempSensor.getTempCByIndex(0);
+  if (bootTemp > -55.0 && bootTemp < 125.0) {
+    lastRawSensorTemp = bootTemp;
+    currentTemp = bootTemp;
+  }
+  tempConversionPending = false;
   lastTempReqMs = millis();
 
   topicCmd = String(TOPIC_PREFIX) + "/wokwi/node_" + String(NODE_ID) + "/cmd";
@@ -293,14 +313,20 @@ void setup() {
   mqtt.setServer(MQTT_BROKER, MQTT_PORT);
   mqtt.setCallback(onMqttMessage);
   mqtt.setBufferSize(512);
-  mqtt.setKeepAlive(10);
-  mqtt.setSocketTimeout(2);
+  mqtt.setKeepAlive(30);
+  mqtt.setSocketTimeout(5);
   ensureConnections();
 }
 
 void loop() {
   ensureConnections();
   mqtt.loop();
+
+  if (pendingCmdAck) {
+    pendingCmdAck = false;
+    publishSlotState("CMD_ACK");
+    mqtt.loop();
+  }
 
   unsigned long now = millis();
 
@@ -319,38 +345,43 @@ void loop() {
     mqtt.loop();
   }
 
-  // 3. Cảm biến cân nặng HX711 (Chỉ ghi đè khi thanh cân trên Wokwi thay đổi thực sự)
-  if (now - lastWeightReadMs >= 300) {
+  // 3. Cảm biến cân nặng HX711 (Chỉ ghi đè khi thanh cân trên Wokwi thay đổi thực sự >= 80g)
+  if (now - lastWeightReadMs >= 350) {
     lastWeightReadMs = now;
     if (scale.is_ready()) {
       float w = scale.get_units(1);
       if (w < 0.0) w = 0.0;
 
-      if (fabs(w - lastScaleRawWeight) >= 0.05) {
+      if (fabs(w - lastScaleRawWeight) >= 0.08) {
         lastScaleRawWeight = w;
-        currentWeight = w;
-
-        bool nowHasItem = (w >= ITEM_WEIGHT_MIN_KG);
-        bool itemStateChanged = (nowHasItem != hasItem);
-        bool weightChanged = (fabs(w - lastPublishedWeight) >= 0.05);
-
-        if (itemStateChanged || weightChanged) {
-          hasItem = nowHasItem;
+        bool nowHasItem = (w >= 0.08);
+        if (nowHasItem) {
+          scaleHadLocalWeight = true;
+          bool itemStateChanged = !hasItem;
+          hasItem = true;
+          currentWeight = w;
           lastPublishedWeight = w;
-          if (itemStateChanged && !nowHasItem) {
+          updateItemIndicators();
+          updateOLED();
+          Serial.printf("[TU 01] Can nang HX711: %.2f kg -> CO HANG\n", w);
+          publishSlotState(itemStateChanged ? "ITEM_PLACED" : "WEIGHT_UPDATED");
+          mqtt.loop();
+        } else if (scaleHadLocalWeight) {
+          // Chỉ tắt khi người dùng thực sự vừa nhấc vật nặng đã đặt trên cân HX711 xuống
+          scaleHadLocalWeight = false;
+          bool itemStateChanged = hasItem;
+          hasItem = false;
+          currentWeight = 0.0;
+          lastPublishedWeight = 0.0;
+          if (itemStateChanged) {
             slotMode = "OFF";
             targetTemp = 25.0;
             setRelay(false);
           }
-          updateItemIndicators(); // Đổi đèn LED Xanh / Đỏ ngay lập tức
+          updateItemIndicators();
           updateOLED();
-
-          const char* ev = itemStateChanged
-            ? (nowHasItem ? "ITEM_PLACED" : "ITEM_REMOVED")
-            : "WEIGHT_UPDATED";
-
-          Serial.printf("[TU 01] Can nang: %.2f kg -> %s\n", w, nowHasItem ? "CO HANG" : "KHONG CO HANG");
-          publishSlotState(ev);
+          Serial.println("[TU 01] Can nang HX711: 0.00 kg -> DA LAY HANG");
+          publishSlotState("ITEM_REMOVED");
           mqtt.loop();
         }
       }
