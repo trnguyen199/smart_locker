@@ -1,0 +1,186 @@
+{
+  "version": 1,
+  "author": "Smart Locker",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 240, "left": 0, "attrs": {} },
+    {
+      "type": "wokwi-text",
+      "id": "node_label",
+      "top": 195,
+      "left": -20,
+      "attrs": { "text": "ESP32 NODE 1 | TU 01" }
+    },
+    {
+      "type": "board-ssd1306",
+      "id": "oled",
+      "top": -10,
+      "left": -15,
+      "attrs": { "i2cAddress": "0x3c" }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "title_01",
+      "top": -30,
+      "left": 300,
+      "attrs": { "text": "NGAN 01 | COOL - NGAN MAT" }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "servo_label_01",
+      "top": 10,
+      "left": 300,
+      "attrs": { "text": "KHOA | GPIO13 | 0=KHOA, 90=MO" }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "temp_label_01",
+      "top": 10,
+      "left": 535,
+      "attrs": { "text": "NHIET DO | GPIO16" }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "door_label_01",
+      "top": 10,
+      "left": 720,
+      "attrs": { "text": "CUA | GPIO32 | TRAI=DONG" }
+    },
+    {
+      "type": "wokwi-servo",
+      "id": "lock_01",
+      "top": 65,
+      "left": 320,
+      "attrs": { "horn": "single" }
+    },
+    {
+      "type": "wokwi-ds18b20",
+      "id": "temp_01",
+      "top": 65,
+      "left": 540,
+      "attrs": { "temperature": "8.5", "deviceID": "000000000001" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "pullup_01",
+      "top": 100.8,
+      "left": 623.45,
+      "rotate": 90,
+      "attrs": { "value": "4700" }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "weight_label_01",
+      "top": 170,
+      "left": 510,
+      "attrs": { "text": "CAN NANG | DT=34, SCK=15" }
+    },
+    {
+      "type": "wokwi-hx711",
+      "id": "weight_01",
+      "top": 200,
+      "left": 510,
+      "attrs": { "type": "50kg" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_has_item",
+      "top": 200,
+      "left": 760,
+      "attrs": { "color": "green", "label": "CO HANG (GPIO2)" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_has_item",
+      "top": 265,
+      "left": 745,
+      "rotate": 90,
+      "attrs": { "value": "330" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_empty",
+      "top": 198,
+      "left": 810.2,
+      "attrs": { "color": "red", "label": "KHONG CO (GPIO12)" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_empty",
+      "top": 264,
+      "left": 815.45,
+      "rotate": 90,
+      "attrs": { "value": "330" }
+    },
+    {
+      "type": "wokwi-slide-switch",
+      "id": "door_01",
+      "top": 90,
+      "left": 750,
+      "attrs": { "value": "", "bounce": "0" }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "relay_label_01",
+      "top": 10,
+      "left": 900,
+      "attrs": { "text": "LAM MAT | GPIO26" }
+    },
+    {
+      "type": "wokwi-relay-module",
+      "id": "cool_relay_01",
+      "top": 55,
+      "left": 900,
+      "attrs": { "transistor": "npn" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "cooling_01",
+      "top": 54,
+      "left": 1146.6,
+      "attrs": { "color": "blue", "label": "LAM MAT 01", "flip": "1" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "cooling_r_01",
+      "top": 90.65,
+      "left": 1064.2,
+      "rotate": 180,
+      "attrs": { "value": "330" }
+    }
+  ],
+  "connections": [
+    [ "oled:VCC", "esp:3V3", "red", [ "v-15", "h-60", "v260" ] ],
+    [ "oled:GND", "esp:GND.1", "black", [ "v-20", "h-70", "v275" ] ],
+    [ "oled:SCL", "esp:22", "#eab308", [ "v-10", "h80", "v280" ] ],
+    [ "oled:SDA", "esp:21", "#06b6d4", [ "v-5", "h70", "v300" ] ],
+    [ "weight_01:VCC", "esp:3V3", "red", [ "h-20", "v50", "h-490" ] ],
+    [ "weight_01:GND", "esp:GND.1", "black", [ "h-15", "v40", "h-490" ] ],
+    [ "weight_01:DT", "esp:34", "#ec4899", [ "h-30", "v60", "h-480" ] ],
+    [ "weight_01:SCK", "esp:15", "#f97316", [ "h-25", "v170", "h-370" ] ],
+    [ "led_has_item:A", "r_has_item:1", "#22c55e", [] ],
+    [ "r_has_item:2", "esp:2", "#22c55e", [ "v70", "h-630" ] ],
+    [ "led_has_item:C", "esp:GND.1", "black", [ "v95", "h-775" ] ],
+    [ "led_empty:A", "r_empty:1", "#ef4444", [] ],
+    [ "r_empty:2", "esp:12", "#ef4444", [ "v85", "h-730" ] ],
+    [ "led_empty:C", "esp:GND.1", "black", [ "v95", "h-875" ] ],
+    [ "esp:13", "lock_01:PWM", "#f59e0b", [ "h283.39", "v-269.2" ] ],
+    [ "esp:5V", "lock_01:V+", "red", [ "h-65", "v-120", "*" ] ],
+    [ "esp:GND.1", "lock_01:GND", "black", [ "h292.99", "v-278.6" ] ],
+    [ "esp:3V3", "temp_01:VCC", "red", [ "v-48", "h560.11" ] ],
+    [ "esp:GND.1", "temp_01:GND", "black", [ "h-40", "*" ] ],
+    [ "esp:16", "temp_01:DQ", "#2563eb", [ "h105", "*" ] ],
+    [ "esp:3V3", "pullup_01:1", "red", [ "v-48", "h628.99", "v-144" ] ],
+    [ "pullup_01:2", "temp_01:DQ", "#2563eb", [] ],
+    [ "esp:32", "door_01:2", "#16a34a", [ "h-110", "v-163.2", "h871.39" ] ],
+    [ "door_01:1", "esp:GND.1", "black", [ "h-17.3", "v269.6" ] ],
+    [ "esp:5V", "cool_relay_01:VCC", "red", [] ],
+    [ "esp:GND.1", "cool_relay_01:GND", "black", [] ],
+    [ "esp:26", "cool_relay_01:IN", "#9333ea", [ "h-180", "*" ] ],
+    [ "esp:5V", "cool_relay_01:COM", "red", [ "h1041.79", "v-356.6" ] ],
+    [ "cool_relay_01:NO", "cooling_r_01:2", "#0891b2", [] ],
+    [ "cooling_r_01:1", "cooling_01:A", "#0891b2", [] ],
+    [ "cooling_01:C", "esp:GND.1", "black", [ "v76.8", "h-1181.2", "v220.8" ] ]
+  ],
+  "dependencies": {}
+}
